@@ -1,4 +1,4 @@
-import type { AppointmentStatus, Cita, Pago } from '../types/clinic';
+import type { AppointmentStatus, Cita, Pago, WorkspaceRole } from '../types/clinic';
 
 /**
  * Valida que el DNI peruano tenga 8 dígitos numéricos (o carnet de extranjería 9-12 dígitos).
@@ -9,6 +9,20 @@ export function validarDocumento(dni: string): { valido: boolean; mensaje?: stri
     return {
       valido: false,
       mensaje: 'El documento debe contener entre 8 y 12 dígitos numéricos.',
+    };
+  }
+  return { valido: true };
+}
+
+/**
+ * Valida estrictamente DNI peruano de 8 dígitos numéricos para registro público de pacientes.
+ */
+export function validarDniRegistro(dni: string): { valido: boolean; mensaje?: string } {
+  const limpio = dni.trim();
+  if (!/^\d{8}$/.test(limpio)) {
+    return {
+      valido: false,
+      mensaje: 'El DNI para registro debe tener exactamente 8 dígitos numéricos.',
     };
   }
   return { valido: true };
@@ -26,6 +40,65 @@ export function validarTelefono(telefono: string): { valido: boolean; mensaje?: 
     };
   }
   return { valido: true };
+}
+
+/**
+ * Valida todos los datos requeridos en el registro público de un paciente nuevo.
+ */
+export function validarRegistroPaciente(input: {
+  dni: string;
+  nombres: string;
+  apellidos: string;
+  telefono: string;
+  correo: string;
+  password: string;
+}): { valido: boolean; mensaje?: string } {
+  const dniCheck = validarDniRegistro(input.dni || '');
+  if (!dniCheck.valido) return dniCheck;
+
+  if (!input.nombres || input.nombres.trim().length < 2) {
+    return { valido: false, mensaje: 'Ingresa tus nombres (mínimo 2 caracteres).' };
+  }
+  if (!input.apellidos || input.apellidos.trim().length < 2) {
+    return { valido: false, mensaje: 'Ingresa tus apellidos (mínimo 2 caracteres).' };
+  }
+
+  const telCheck = validarTelefono(input.telefono || '');
+  if (!telCheck.valido) return telCheck;
+
+  const correo = (input.correo || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
+    return { valido: false, mensaje: 'Ingresa un correo electrónico válido.' };
+  }
+
+  if (!input.password || input.password.length < 6) {
+    return { valido: false, mensaje: 'La contraseña debe tener al menos 6 caracteres.' };
+  }
+
+  return { valido: true };
+}
+
+/**
+ * Normaliza el rol almacenado en base de datos hacia los 3 roles operativos del sistema.
+ */
+export function normalizarRolUsuario(rol: string): WorkspaceRole {
+  const limpio = rol.trim().toLowerCase();
+  if (limpio === 'odontologo') return 'odontologo';
+  if (limpio === 'paciente') return 'paciente';
+  return 'recepcionista';
+}
+
+/**
+ * Verifica qué módulos de la interfaz puede abrir cada rol autenticado.
+ */
+export function puedeAccederModulo(
+  rol: WorkspaceRole,
+  modulo: 'portal' | 'recepcion' | 'caja' | 'consultorio' | 'pacientes'
+): boolean {
+  if (rol === 'paciente') return modulo === 'portal';
+  if (rol === 'recepcionista') return modulo === 'recepcion' || modulo === 'caja';
+  if (rol === 'odontologo') return modulo === 'consultorio' || modulo === 'pacientes';
+  return false;
 }
 
 /**

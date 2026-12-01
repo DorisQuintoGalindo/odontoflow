@@ -1,22 +1,19 @@
 import {
   CalendarCheck,
   CreditCard,
-  Globe,
+  LogOut,
   Stethoscope,
   Users,
 } from 'lucide-react';
-import type { Usuario, WorkspaceRole } from '../types/clinic';
+import type { AuthUser } from '../types/clinic';
 
 export type ActiveTab = 'recepcion' | 'consultorio' | 'caja' | 'pacientes';
 
 interface SidebarProps {
-  activeRole: Exclude<WorkspaceRole, 'paciente'>;
+  user: AuthUser;
   activeTab: ActiveTab;
-  odontologos: Usuario[];
-  selectedOdontologoId: number | 'all';
-  onChangeRole: (role: WorkspaceRole) => void;
   onSelectTab: (tab: ActiveTab) => void;
-  onSelectOdontologo: (id: number | 'all') => void;
+  onLogout: () => void;
   counts: {
     enEspera: number;
     porCobrar: number;
@@ -24,13 +21,10 @@ interface SidebarProps {
 }
 
 export function Sidebar({
-  activeRole,
+  user,
   activeTab,
-  odontologos,
-  selectedOdontologoId,
-  onChangeRole,
   onSelectTab,
-  onSelectOdontologo,
+  onLogout,
   counts,
 }: SidebarProps) {
   const navItems: Array<{
@@ -39,11 +33,10 @@ export function Sidebar({
     icon: typeof CalendarCheck;
     badge?: number;
   }> =
-    activeRole === 'recepcionista'
+    user.rol === 'recepcionista'
       ? [
           { id: 'recepcion', label: 'Mostrador y Agenda', icon: CalendarCheck },
           { id: 'caja', label: 'Caja y Cobros', icon: CreditCard, badge: counts.porCobrar },
-          { id: 'pacientes', label: 'Pacientes y Tarifas', icon: Users },
         ]
       : [
           {
@@ -52,7 +45,7 @@ export function Sidebar({
             icon: Stethoscope,
             badge: counts.enEspera,
           },
-          { id: 'pacientes', label: 'Pacientes y Tarifas', icon: Users },
+          { id: 'pacientes', label: 'Directorio de Pacientes', icon: Users },
         ];
 
   return (
@@ -63,66 +56,18 @@ export function Sidebar({
             OdontoFlow
           </span>
           <span className="text-xs font-medium text-teal-700 whitespace-nowrap">
-            {activeRole === 'recepcionista' ? 'Recepción' : 'Consultorio'}
+            {user.rol === 'recepcionista' ? 'Recepción' : 'Consultorio'}
           </span>
         </div>
 
-        <div className="p-3 border-b border-slate-200 space-y-2">
-          <p className="px-1 text-xs font-medium text-slate-500">Vista por Rol</p>
-          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg" role="group" aria-label="Cambiar vista por rol">
-            <button
-              type="button"
-              onClick={() => onChangeRole('recepcionista')}
-              className={`px-2 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                activeRole === 'recepcionista'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Recepción
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeRole('odontologo')}
-              className={`px-2 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                activeRole === 'odontologo'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Doctor
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeRole('paciente')}
-              className="px-2 py-1.5 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1"
-            >
-              <Globe className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>Paciente</span>
-            </button>
-          </div>
-
-          {activeRole === 'odontologo' && (
-            <div className="pt-1">
-              <label htmlFor="select-odontologo-activo" className="block px-1 text-xs font-medium text-slate-500 mb-1">
-                Odontólogo activo
-              </label>
-              <select
-                id="select-odontologo-activo"
-                value={selectedOdontologoId}
-                onChange={(e) =>
-                  onSelectOdontologo(e.target.value === 'all' ? 'all' : Number(e.target.value))
-                }
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-800 focus:outline-none focus:border-teal-700"
-              >
-                <option value="all">Todos los consultorios</option>
-                {odontologos.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.nombre}
-                  </option>
-                ))}
-              </select>
-            </div>
+        {/* Sesión activa del personal */}
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70">
+          <p className="text-xs font-semibold text-slate-900 truncate">{user.nombre}</p>
+          <p className="text-xs text-slate-500 mt-0.5 font-mono-tabular">
+            DNI {user.dni} · {user.rol === 'recepcionista' ? 'Recepcionista' : 'Odontólogo'}
+          </p>
+          {user.especialidad && (
+            <p className="text-xs text-slate-500 mt-0.5 truncate">{user.especialidad}</p>
           )}
         </div>
 
@@ -161,11 +106,16 @@ export function Sidebar({
         </nav>
       </div>
 
-      <div className="hidden md:block p-4 border-t border-slate-200 text-xs text-slate-500">
-        <p className="font-medium text-slate-700">
-          {activeRole === 'recepcionista' ? 'Mostrador · Lucía Quispe' : 'Área Clínica · Odontología'}
-        </p>
-        <p className="mt-0.5">Clínica Dental OdontoFlow · Huancayo</p>
+      <div className="hidden md:block p-4 border-t border-slate-200 space-y-3">
+        <button
+          type="button"
+          onClick={onLogout}
+          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors"
+        >
+          <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Cerrar Sesión</span>
+        </button>
+        <p className="text-xs text-slate-400 text-center">Clínica Dental OdontoFlow</p>
       </div>
     </aside>
   );

@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { LogOut } from 'lucide-react';
+import { LoginView } from './components/LoginView';
 import { Sidebar, type ActiveTab } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { ReceptionView } from './components/ReceptionView';
@@ -10,6 +12,7 @@ import { NewAppointmentModal } from './components/NewAppointmentModal';
 import { ReceiptModal } from './components/ReceiptModal';
 import type {
   AppointmentStatus,
+  AuthUser,
   Cita,
   ExchangeRateInfo,
   HolidayInfo,
@@ -19,24 +22,13 @@ import type {
   Servicio,
   ToothFinding,
   Usuario,
-  WorkspaceRole,
 } from './types/clinic';
 
-function getInitialRole(): WorkspaceRole {
-  const params = new URLSearchParams(window.location.search);
-  const urlRol = params.get('rol');
-  if (urlRol === 'recepcionista' || urlRol === 'odontologo' || urlRol === 'paciente') {
-    return urlRol;
-  }
-  return 'recepcionista';
-}
-
 export default function App() {
-  const [activeRole, setActiveRole] = useState<WorkspaceRole>(getInitialRole);
-  const [activeTab, setActiveTab] = useState<ActiveTab>(
-    getInitialRole() === 'odontologo' ? 'consultorio' : 'recepcion'
-  );
-  const [selectedOdontologoId, setSelectedOdontologoId] = useState<number | 'all'>('all');
+  // Sesión autenticada en memoria (sin acceso abierto ni bypass por URL)
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('recepcion');
 
   const [citas, setCitas] = useState<Cita[]>([]);
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
@@ -46,7 +38,7 @@ export default function App() {
   const [exchangeRate, setExchangeRate] = useState<ExchangeRateInfo | null>(null);
   const [feriados, setFeriados] = useState<HolidayInfo[]>([]);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
@@ -61,71 +53,156 @@ export default function App() {
     }, 4000);
   };
 
-  const handleChangeRole = (role: WorkspaceRole) => {
-    setActiveRole(role);
+  const handleLogout = useCallback(() => {
+    setToken(null);
+    setUser(null);
+    setCitas([]);
+    setPacientes([]);
+    setPagos([]);
+    setOdontologos([]);
+    setServicios([]);
+    setSelectedCitaId(null);
+    setActiveReceipt(null);
+    setNewCitaModalOpen(false);
     setErrorBanner('');
-    if (role === 'recepcionista') {
-      setActiveTab('recepcion');
-    } else if (role === 'odontologo') {
+    setToastMsg('');
+  }, []);
+
+  const authFetch = useCallback(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const headers = new Headers(init?.headers || {});
+      if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      const res = await fetch(input, { ...init, headers });
+      if (res.status === 401) {
+        handleLogout();
+      }
+      return res;
+    },
+    [token, handleLogout]
+  );
+
+  const handleAuthenticated = (newToken: string, authUser: AuthUser) => {
+    setToken(newToken);
+    setUser(authUser);
+    setErrorBanner('');
+    if (authUser.rol === 'odontologo') {
       setActiveTab('consultorio');
+    } else if (authUser.rol === 'recepcionista') {
+      setActiveTab('recepcion');
     }
   };
 
-  const loadAllData = useCallback(async () => {
+  const loadRoleData = useCallback(async () => {
+    if (!token || !user) return;
+    setLoading(true);
     setErrorBanner('');
     try {
-      const [catRes, citasRes, pacRes, pagosRes] = await Promise.all([
-        fetch('/api/catalogos'),
-        fetch('/api/citas'),
-        fetch('/api/pacientes'),
-        fetch('/api/pagos'),
-      ]);
-
-      if (!catRes.ok || !citasRes.ok || !pacRes.ok || !pagosRes.ok) {
-        throw new Error('Error al cargar los datos clínicos desde el servidor.');
+      if (user.rol === 'paciente') {
+        const res = await authFetch('/api/portal/mis-datos');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Error al cargar tu portal.');
+        setCitas(data.citas || []);
+        setPagos(data.pagos || []);
+        setOdontologos(data.odontologos || []);
+        setServicios(data.servicios || []);
+      } else if (user.rol === 'recepcionista') {
+        const [catRes, citasRes, pagosRes] = await Promise.all([
+          authFetch('/api/catalogos'),
+          authFetch('/api/citas'),
+          authFetch('/api/pagos'),
+        ]);
+        if (!catRes.ok || !citasRes.ok || !pagosRes.ok) {
+          throw new Error('Error al cargar los datos de recepción y caja.');
+        }
+        const [catData, citasData, pagosData] = await Promise.all([
+          catRes.json(),
+          citasRes.json(),
+          pagosRes.json(),
+        ]);
+        setOdontologos(catData.odontologos || []);
+        setServicios(catData.servicios || []);
+        setCitas(citasData || []);
+        setPagos(pagosData || []);
+        setPacientes([]);
+      } else if (user.rol === 'odontologo') {
+        const [catRes, citasRes, pacRes] = await Promise.all([
+          authFetch('/api/catalogos'),
+          authFetch('/api/citas'),
+          authFetch('/api/pacientes'),
+        ]);
+        if (!catRes.ok || !citasRes.ok || !pacRes.ok) {
+          throw new Error('Error al cargar la sala de espera y directorio clínico.');
+        }
+        const [catData, citasData, pacData] = await Promise.all([
+          catRes.json(),
+          citasRes.json(),
+          pacRes.json(),
+        ]);
+        setOdontologos(catData.odontologos || []);
+        setServicios(catData.servicios || []);
+        setCitas(citasData || []);
+        setPacientes(pacData || []);
+        setPagos([]);
       }
-
-      const [catData, citasData, pacData, pagosData] = await Promise.all([
-        catRes.json(),
-        citasRes.json(),
-        pacRes.json(),
-        pagosRes.json(),
-      ]);
-
-      setOdontologos(catData.odontologos || []);
-      setServicios(catData.servicios || []);
-      setCitas(citasData || []);
-      setPacientes(pacData || []);
-      setPagos(pagosData || []);
     } catch (err) {
       setErrorBanner((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [token, user, authFetch]);
 
   const loadExternalData = useCallback(async () => {
+    if (!token || !user) return;
     try {
-      const [rateRes, holRes] = await Promise.all([
-        fetch('/api/externa/tipo-cambio'),
-        fetch('/api/externa/feriados?anio=2026'),
-      ]);
-      if (rateRes.ok) {
-        setExchangeRate(await rateRes.json());
-      }
+      const holRes = await authFetch('/api/externa/feriados?anio=2026');
       if (holRes.ok) {
         const holData = await holRes.json();
         setFeriados(holData.holidays || []);
       }
+      if (user.rol === 'recepcionista' || user.rol === 'odontologo') {
+        const rateRes = await authFetch('/api/externa/tipo-cambio');
+        if (rateRes.ok) {
+          setExchangeRate(await rateRes.json());
+        }
+      }
     } catch {
       // Los respaldos ya están cubiertos en el servidor
     }
-  }, []);
+  }, [token, user, authFetch]);
 
   useEffect(() => {
-    void loadAllData();
-    void loadExternalData();
-  }, [loadAllData, loadExternalData]);
+    if (token && user) {
+      void loadRoleData();
+      void loadExternalData();
+    }
+  }, [token, user, loadRoleData, loadExternalData]);
+
+  // Bloqueo total si no hay sesión activa
+  if (!token || !user) {
+    return <LoginView onAuthenticated={handleAuthenticated} />;
+  }
+
+  const handleBookPortalCita = async (payload: {
+    odontologo_id: number;
+    servicio_id: number;
+    fecha: string;
+    hora: string;
+    motivo: string;
+  }): Promise<Cita> => {
+    const res = await authFetch('/api/portal/reservar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'No se pudo confirmar tu reserva.');
+    }
+    await loadRoleData();
+    return data;
+  };
 
   const handleCreateCita = async (payload: {
     dni: string;
@@ -139,7 +216,7 @@ export default function App() {
     hora: string;
     motivo: string;
   }): Promise<Cita> => {
-    const res = await fetch('/api/citas', {
+    const res = await authFetch('/api/citas', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -148,13 +225,13 @@ export default function App() {
     if (!res.ok) {
       throw new Error(data.error || 'No se pudo registrar la cita.');
     }
-    await loadAllData();
+    await loadRoleData();
     showToast(`Cita ${data.codigo} registrada correctamente.`);
     return data;
   };
 
   const handleChangeEstado = async (citaId: number, estado: AppointmentStatus) => {
-    const res = await fetch(`/api/citas/${citaId}/estado`, {
+    const res = await authFetch(`/api/citas/${citaId}/estado`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ estado }),
@@ -164,7 +241,7 @@ export default function App() {
       setErrorBanner(data.error || 'No se pudo cambiar el estado.');
       return;
     }
-    await loadAllData();
+    await loadRoleData();
     showToast(`Cita ${data.codigo} actualizada a "${estado}".`);
   };
 
@@ -173,7 +250,7 @@ export default function App() {
   };
 
   const handleSendReminder = async (citaId: number) => {
-    const res = await fetch('/api/externa/recordatorio', {
+    const res = await authFetch('/api/externa/recordatorio', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cita_id: citaId }),
@@ -183,7 +260,7 @@ export default function App() {
       setErrorBanner(data.error || 'No se pudo enviar el recordatorio.');
       return;
     }
-    await loadAllData();
+    await loadRoleData();
     showToast(data.detalle || 'Recordatorio procesado.');
   };
 
@@ -197,7 +274,7 @@ export default function App() {
     monto_extra_pen: number;
     nota_cobro: string;
   }) => {
-    const res = await fetch('/api/atenciones', {
+    const res = await authFetch('/api/atenciones', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -206,7 +283,7 @@ export default function App() {
     if (!res.ok) {
       throw new Error(data.error || 'No se pudo registrar la atención clínica.');
     }
-    await loadAllData();
+    await loadRoleData();
     setSelectedCitaId(null);
     showToast(
       `Atención guardada. Orden de cobro (S/ ${Number(data.pago.monto_pen).toFixed(2)}) enviada a Caja.`
@@ -217,7 +294,7 @@ export default function App() {
     pagoId: number,
     metodo_pago: PaymentMethod
   ): Promise<Pago> => {
-    const res = await fetch(`/api/pagos/${pagoId}/cobrar`, {
+    const res = await authFetch(`/api/pagos/${pagoId}/cobrar`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ metodo_pago }),
@@ -226,46 +303,58 @@ export default function App() {
     if (!res.ok) {
       throw new Error(data.error || 'No se pudo procesar el cobro.');
     }
-    await loadAllData();
+    await loadRoleData();
     showToast(`Pago registrado: Comprobante ${data.numero_comprobante}.`);
     return data;
   };
 
-  const citasOdontologo = useMemo(() => {
-    if (selectedOdontologoId === 'all') return citas;
-    return citas.filter((c) => c.odontologo_id === selectedOdontologoId);
-  }, [citas, selectedOdontologoId]);
-
-  const enEsperaCount = citasOdontologo.filter(
-    (c) => c.estado === 'En Espera' || c.estado === 'En Atencion'
-  ).length;
-  const porCobrarCount = pagos.filter((p) => p.estado === 'Pendiente').length;
-
-  if (activeRole === 'paciente') {
+  // Vista aislada del Paciente autenticado (sin barra lateral ni acceso clínico interno)
+  if (user.rol === 'paciente') {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-        <header className="no-print h-16 px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-4">
+        <header className="no-print h-16 px-4 sm:px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-4">
           <span className="font-display text-lg font-bold text-slate-900 whitespace-nowrap">
             OdontoFlow
           </span>
           <span className="hidden sm:inline text-xs text-slate-500 whitespace-nowrap">
-            Portal de Reservas · Clínica Dental Huancayo
+            Portal del Paciente · {user.nombre}
           </span>
           <button
             type="button"
-            onClick={() => handleChangeRole('recepcionista')}
-            className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0"
           >
-            Acceso Personal
+            <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Cerrar Sesión</span>
           </button>
         </header>
 
         <main className="flex-1 p-4 sm:p-6">
+          {errorBanner && (
+            <div
+              role="alert"
+              className="max-w-xl mx-auto mb-4 flex items-center justify-between gap-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm"
+            >
+              <span>{errorBanner}</span>
+              <button
+                type="button"
+                onClick={() => setErrorBanner('')}
+                className="text-xs font-semibold underline shrink-0"
+              >
+                Ocultar
+              </button>
+            </div>
+          )}
+
           <PortalPacienteView
+            user={user}
             odontologos={odontologos}
             servicios={servicios}
             feriados={feriados}
-            onCitaBooked={loadAllData}
+            citas={citas}
+            pagos={pagos}
+            loading={loading}
+            onBookCita={handleBookPortalCita}
             onViewReceipt={(p) => setActiveReceipt(p)}
           />
         </main>
@@ -275,25 +364,38 @@ export default function App() {
     );
   }
 
+  const enEsperaCount = citas.filter(
+    (c) => c.estado === 'En Espera' || c.estado === 'En Atencion'
+  ).length;
+  const porCobrarCount = pagos.filter((p) => p.estado === 'Pendiente').length;
+
+  // Garantiza que activeTab corresponda únicamente al rol autenticado
+  const effectiveTab: ActiveTab =
+    user.rol === 'recepcionista'
+      ? activeTab === 'caja'
+        ? 'caja'
+        : 'recepcion'
+      : activeTab === 'pacientes'
+      ? 'pacientes'
+      : 'consultorio';
+
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-slate-50 text-slate-900">
       <Sidebar
-        activeRole={activeRole}
-        activeTab={activeTab}
-        odontologos={odontologos}
-        selectedOdontologoId={selectedOdontologoId}
-        onChangeRole={handleChangeRole}
+        user={user}
+        activeTab={effectiveTab}
         onSelectTab={setActiveTab}
-        onSelectOdontologo={setSelectedOdontologoId}
+        onLogout={handleLogout}
         counts={{ enEspera: enEsperaCount, porCobrar: porCobrarCount }}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
         <TopBar
-          activeRole={activeRole}
-          activeTab={activeTab}
+          user={user}
+          activeTab={effectiveTab}
           onOpenNewCita={() => setNewCitaModalOpen(true)}
-          onRefreshData={() => void loadAllData()}
+          onRefreshData={() => void loadRoleData()}
+          onLogout={handleLogout}
         />
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-4">
@@ -322,7 +424,7 @@ export default function App() {
             </div>
           )}
 
-          {activeRole === 'recepcionista' && activeTab === 'recepcion' && (
+          {user.rol === 'recepcionista' && effectiveTab === 'recepcion' && (
             <ReceptionView
               citas={citas}
               pendingPaymentsCount={porCobrarCount}
@@ -334,7 +436,7 @@ export default function App() {
             />
           )}
 
-          {activeRole === 'recepcionista' && activeTab === 'caja' && (
+          {user.rol === 'recepcionista' && effectiveTab === 'caja' && (
             <CajaView
               pagos={pagos}
               exchangeRate={exchangeRate}
@@ -344,36 +446,40 @@ export default function App() {
             />
           )}
 
-          {activeRole === 'odontologo' && activeTab === 'consultorio' && (
+          {user.rol === 'odontologo' && effectiveTab === 'consultorio' && (
             <ConsultorioView
-              citas={citasOdontologo}
+              citas={citas}
               selectedCitaId={selectedCitaId}
+              authFetch={authFetch}
               onSelectCita={(c) => setSelectedCitaId(c.id)}
               onStartAttention={handleStartAttention}
               onFinishAttention={handleFinishAttention}
             />
           )}
 
-          {activeTab === 'pacientes' && (
+          {user.rol === 'odontologo' && effectiveTab === 'pacientes' && (
             <PacientesView
               pacientes={pacientes}
               servicios={servicios}
               exchangeRate={exchangeRate}
+              authFetch={authFetch}
             />
           )}
         </main>
       </div>
 
-      <NewAppointmentModal
-        isOpen={newCitaModalOpen}
-        onClose={() => setNewCitaModalOpen(false)}
-        odontologos={odontologos}
-        servicios={servicios}
-        feriados={feriados}
-        onSubmit={async (payload) => {
-          await handleCreateCita(payload);
-        }}
-      />
+      {user.rol === 'recepcionista' && (
+        <NewAppointmentModal
+          isOpen={newCitaModalOpen}
+          onClose={() => setNewCitaModalOpen(false)}
+          odontologos={odontologos}
+          servicios={servicios}
+          feriados={feriados}
+          onSubmit={async (payload) => {
+            await handleCreateCita(payload);
+          }}
+        />
+      )}
 
       <ReceiptModal pago={activeReceipt} onClose={() => setActiveReceipt(null)} />
     </div>

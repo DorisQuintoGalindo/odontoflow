@@ -6,6 +6,7 @@ import { calcularTotalOrdenCobro, ordenarColaConsultorio } from '../utils/clinic
 interface ConsultorioViewProps {
   citas: Cita[];
   selectedCitaId: number | null;
+  authFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   onSelectCita: (cita: Cita) => void;
   onStartAttention: (citaId: number) => Promise<void>;
   onFinishAttention: (payload: {
@@ -42,6 +43,7 @@ const CONDICIONES: Array<{
 export function ConsultorioView({
   citas,
   selectedCitaId,
+  authFetch,
   onSelectCita,
   onStartAttention,
   onFinishAttention,
@@ -75,7 +77,7 @@ export function ConsultorioView({
     }
     let cancelled = false;
     setLoadingHist(true);
-    fetch(`/api/historias/${activeCita.paciente_id}`)
+    authFetch(`/api/historias/${activeCita.paciente_id}`)
       .then((res) => res.json())
       .then((data: HistoriaClinica[]) => {
         if (!cancelled && Array.isArray(data)) {
@@ -91,7 +93,7 @@ export function ConsultorioView({
     return () => {
       cancelled = true;
     };
-  }, [activeCita?.id, activeCita?.paciente_id]);
+  }, [activeCita?.id, activeCita?.paciente_id, authFetch]);
 
   const toggleTooth = (pieza: number) => {
     setPiezasMap((prev) => {
@@ -171,6 +173,7 @@ export function ConsultorioView({
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* Sala de espera del odontólogo */}
       <aside className="xl:col-span-4 bg-white border border-slate-200 rounded-xl p-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-sm font-semibold text-slate-900">
@@ -232,6 +235,7 @@ export function ConsultorioView({
         </div>
       </aside>
 
+      {/* Ficha clínica + Odontograma + Orden a Caja */}
       <div className="xl:col-span-8 space-y-6">
         {!activeCita ? (
           <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
@@ -281,6 +285,7 @@ export function ConsultorioView({
                   </div>
                 )}
 
+              {/* Odontograma FDI */}
               <div className="mt-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
                   <div>
@@ -324,6 +329,7 @@ export function ConsultorioView({
                 </div>
               </div>
 
+              {/* Evolución y orden directa a Caja */}
               <form onSubmit={handleSubmit} className="mt-6 space-y-4">
                 {formError && (
                   <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">
@@ -444,6 +450,7 @@ export function ConsultorioView({
               </form>
             </section>
 
+            {/* Historial previo del paciente */}
             <section className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="flex items-center gap-2 pb-3 border-b border-slate-200">
                 <FileText className="w-4 h-4 text-slate-500" aria-hidden="true" />

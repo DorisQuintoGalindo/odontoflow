@@ -1,6 +1,6 @@
-export type UserRole = 'Admin' | 'Odontologo' | 'Recepcionista';
+export type UserRole = 'paciente' | 'recepcionista' | 'odontologo' | 'admin';
 
-export type WorkspaceRole = 'recepcionista' | 'odontologo' | 'paciente';
+export type WorkspaceRole = 'paciente' | 'recepcionista' | 'odontologo';
 
 export type AppointmentStatus =
   | 'Programada'
@@ -20,12 +20,24 @@ export type ToothCondition =
 export type PaymentMethod = 'Efectivo' | 'Yape / Plin' | 'Tarjeta' | 'Transferencia';
 export type PaymentStatus = 'Pendiente' | 'Pagado';
 
+export interface AuthUser {
+  id: number;
+  dni: string;
+  nombre: string;
+  rol: WorkspaceRole;
+  especialidad: string | null;
+  correo: string;
+  telefono?: string | null;
+}
+
 export interface Usuario {
   id: number;
+  dni?: string;
   nombre: string;
   rol: UserRole;
   especialidad: string | null;
   correo: string;
+  telefono?: string | null;
   activo: boolean;
 }
 
@@ -92,6 +104,25 @@ export interface HistoriaClinica {
   piezas: ToothFinding[];
   observaciones: string;
   creado_en: string;
+}
+
+export interface ServicioHistorialItem {
+  cita_id: number;
+  codigo_cita: string;
+  fecha_atencion: string;
+  hora: string;
+  servicio_nombre: string;
+  servicio_categoria: string;
+  odontologo_nombre: string;
+  estado_cita: AppointmentStatus;
+  diagnostico: string | null;
+  tratamiento_realizado: string | null;
+  observaciones: string | null;
+  receta: string | null;
+  piezas: ToothFinding[];
+  monto_pen: number;
+  estado_pago: PaymentStatus | 'Sin orden';
+  numero_comprobante: string | null;
 }
 
 export interface Pago {

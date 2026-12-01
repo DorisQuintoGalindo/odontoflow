@@ -3,12 +3,14 @@ import path from 'node:path';
 import { Pool } from 'pg';
 import type {
   AppointmentStatus,
+  AuthUser,
   Cita,
   HistoriaClinica,
   Paciente,
   Pago,
   PaymentMethod,
   Servicio,
+  ServicioHistorialItem,
   ToothFinding,
   Usuario,
 } from '../src/types/clinic';
@@ -17,11 +19,18 @@ import {
   generarCodigoCita,
   generarNumeroComprobante,
   hayCruceDeHorario,
+  normalizarRolUsuario,
   puedeCambiarEstado,
 } from '../src/utils/clinicRules';
 
+interface StoredUsuario extends Usuario {
+  dni: string;
+  password_hash: string;
+  telefono: string | null;
+}
+
 interface LocalDatabaseState {
-  usuarios: Usuario[];
+  usuarios: StoredUsuario[];
   pacientes: Paciente[];
   servicios: Servicio[];
   citas: Cita[];
@@ -30,6 +39,11 @@ interface LocalDatabaseState {
 }
 
 const DATA_FILE = path.resolve(process.cwd(), 'database', 'local-data.json');
+
+// Hashes bcrypt de credenciales de prueba (Doctor2026!, Recepcion2026!, Paciente2026!)
+const HASH_DOCTOR_DEMO = '$2b$10$sGbHh6CaSybDywNGfITi/OrKUkmyXYdub9MvmXHBH176nmQXLoNTa';
+const HASH_RECEPCION_DEMO = '$2b$10$qR/llEKj0TfGCGNMtbbBu.vhp08l2xNh0sKi9w3gM8FCOSjJmV3gq';
+const HASH_PACIENTE_DEMO = '$2b$10$JVdxy0.BY4B5P3PzcdtXwePk23b/YMASgsaZlzycunUYeTuhazxCu';
 
 function getTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -45,34 +59,79 @@ function buildInitialSeed(): LocalDatabaseState {
     usuarios: [
       {
         id: 1,
+        dni: '40223344',
         nombre: 'Dra. Valeria Mendoza',
-        rol: 'Odontologo',
+        rol: 'odontologo',
         especialidad: 'Odontología General y Estética',
         correo: 'valeria.mendoza@odontoflow.pe',
+        telefono: '964100200',
+        password_hash: HASH_DOCTOR_DEMO,
         activo: true,
       },
       {
         id: 2,
+        dni: '40334455',
         nombre: 'Dr. Carlos Paredes',
-        rol: 'Odontologo',
+        rol: 'odontologo',
         especialidad: 'Ortodoncia y Endodoncia',
         correo: 'carlos.paredes@odontoflow.pe',
+        telefono: '964100201',
+        password_hash: HASH_DOCTOR_DEMO,
         activo: true,
       },
       {
         id: 3,
+        dni: '40112233',
         nombre: 'Lucía Quispe',
-        rol: 'Recepcionista',
+        rol: 'recepcionista',
         especialidad: 'Atención al Paciente y Caja',
         correo: 'recepcion@odontoflow.pe',
+        telefono: '964100202',
+        password_hash: HASH_RECEPCION_DEMO,
         activo: true,
       },
       {
         id: 4,
-        nombre: 'Doris Quinto',
-        rol: 'Admin',
-        especialidad: 'Administración General',
-        correo: 'admin@odontoflow.pe',
+        dni: '73575054',
+        nombre: 'Doris Quinto Galindo',
+        rol: 'paciente',
+        especialidad: null,
+        correo: 'doris.quinto@correo.pe',
+        telefono: '964200100',
+        password_hash: HASH_PACIENTE_DEMO,
+        activo: true,
+      },
+      {
+        id: 5,
+        dni: '72485190',
+        nombre: 'Mateo Huamán Salazar',
+        rol: 'paciente',
+        especialidad: null,
+        correo: 'mateo.huaman@correo.pe',
+        telefono: '964215870',
+        password_hash: HASH_PACIENTE_DEMO,
+        activo: true,
+      },
+      {
+        id: 6,
+        dni: '45891234',
+        nombre: 'Camila Rojas Astucuri',
+        rol: 'paciente',
+        especialidad: null,
+        correo: 'camila.rojas@correo.pe',
+        telefono: '954889120',
+        password_hash: HASH_PACIENTE_DEMO,
+        activo: true,
+      },
+      {
+        id: 7,
+        dni: '70912456',
+        nombre: 'Rodrigo Córdova Pérez',
+        rol: 'paciente',
+        especialidad: null,
+        correo: 'rodrigo.c@correo.pe',
+        telefono: '987441029',
+        password_hash: HASH_PACIENTE_DEMO,
         activo: true,
       },
     ],
@@ -156,6 +215,16 @@ function buildInitialSeed(): LocalDatabaseState {
         fecha_nacimiento: '2001-02-22',
         alergias: 'Ninguna reportada',
         creado_en: `${hoy}T09:00:00Z`,
+      },
+      {
+        id: 4,
+        dni: '73575054',
+        nombres: 'Doris Quinto Galindo',
+        telefono: '964200100',
+        correo: 'doris.quinto@correo.pe',
+        fecha_nacimiento: '1999-08-18',
+        alergias: 'Ninguna reportada',
+        creado_en: `${hoy}T09:05:00Z`,
       },
     ],
     citas: [
@@ -274,6 +343,15 @@ class ClinicRepository {
         });
         await this.pool.query('SELECT 1');
         await this.pool.query(`
+          ALTER TABLE usuarios
+            ADD COLUMN IF NOT EXISTS dni VARCHAR(15),
+            ADD COLUMN IF NOT EXISTS password_hash TEXT,
+            ADD COLUMN IF NOT EXISTS telefono VARCHAR(20);
+          UPDATE usuarios SET rol = LOWER(rol) WHERE rol <> LOWER(rol);
+          ALTER TABLE usuarios DROP CONSTRAINT IF EXISTS usuarios_rol_check;
+          ALTER TABLE usuarios
+            ADD CONSTRAINT usuarios_rol_check
+            CHECK (rol IN ('paciente', 'recepcionista', 'odontologo', 'admin'));
           ALTER TABLE citas ADD COLUMN IF NOT EXISTS hora_llegada TIMESTAMP;
           ALTER TABLE pagos
             ADD COLUMN IF NOT EXISTS odontologo_id INTEGER REFERENCES usuarios(id),
@@ -281,6 +359,48 @@ class ClinicRepository {
             ADD COLUMN IF NOT EXISTS monto_adicional_pen NUMERIC(10, 2) NOT NULL DEFAULT 0,
             ADD COLUMN IF NOT EXISTS nota_cobro TEXT;
           UPDATE pagos SET monto_base_pen = monto_pen WHERE monto_base_pen = 0 AND monto_pen > 0;
+          UPDATE usuarios
+            SET dni = '40223344',
+                telefono = COALESCE(telefono, '964100200'),
+                password_hash = COALESCE(password_hash, '${HASH_DOCTOR_DEMO}')
+            WHERE correo = 'valeria.mendoza@odontoflow.pe';
+          UPDATE usuarios
+            SET dni = '40334455',
+                telefono = COALESCE(telefono, '964100201'),
+                password_hash = COALESCE(password_hash, '${HASH_DOCTOR_DEMO}')
+            WHERE correo = 'carlos.paredes@odontoflow.pe';
+          UPDATE usuarios
+            SET dni = '40112233',
+                telefono = COALESCE(telefono, '964100202'),
+                password_hash = COALESCE(password_hash, '${HASH_RECEPCION_DEMO}')
+            WHERE correo = 'recepcion@odontoflow.pe';
+          UPDATE usuarios
+            SET dni = '40001122',
+                telefono = COALESCE(telefono, '964100203'),
+                password_hash = COALESCE(password_hash, '${HASH_RECEPCION_DEMO}')
+            WHERE correo = 'admin@odontoflow.pe';
+          INSERT INTO pacientes (dni, nombres, telefono, correo, alergias) VALUES
+            ('73575054', 'Doris Quinto Galindo', '964200100', 'doris.quinto@correo.pe', 'Ninguna reportada'),
+            ('72485190', 'Mateo Huamán Salazar', '964215870', 'mateo.huaman@correo.pe', 'Ninguna reportada')
+          ON CONFLICT (dni) DO NOTHING;
+          INSERT INTO usuarios (dni, nombre, rol, especialidad, correo, telefono, password_hash, activo)
+          SELECT
+            p.dni,
+            p.nombres,
+            'paciente',
+            NULL,
+            CASE
+              WHEN p.correo IS NULL OR BTRIM(p.correo) = '' OR EXISTS (
+                SELECT 1 FROM usuarios u2 WHERE u2.correo = p.correo
+              ) THEN p.dni || '@paciente.odontoflow.pe'
+              ELSE p.correo
+            END,
+            p.telefono,
+            '${HASH_PACIENTE_DEMO}',
+            TRUE
+          FROM pacientes p
+          WHERE NOT EXISTS (SELECT 1 FROM usuarios u WHERE u.dni = p.dni);
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_dni ON usuarios(dni);
         `);
         this.usePostgres = true;
         return { mode: 'postgresql' };
@@ -304,6 +424,7 @@ class ClinicRepository {
     if (fs.existsSync(DATA_FILE)) {
       const raw = fs.readFileSync(DATA_FILE, 'utf8');
       this.localState = JSON.parse(raw) as LocalDatabaseState;
+      this.migrateLocalAuth();
     } else {
       this.localState = buildInitialSeed();
       this.saveLocal();
@@ -311,9 +432,225 @@ class ClinicRepository {
     return this.localState;
   }
 
+  private migrateLocalAuth(): void {
+    if (!this.localState) return;
+    let changed = false;
+    for (const u of this.localState.usuarios) {
+      const rolNorm = normalizarRolUsuario(u.rol);
+      if (u.rol !== rolNorm) {
+        u.rol = rolNorm;
+        changed = true;
+      }
+      if (!u.dni) {
+        if (u.correo === 'valeria.mendoza@odontoflow.pe') u.dni = '40223344';
+        else if (u.correo === 'carlos.paredes@odontoflow.pe') u.dni = '40334455';
+        else if (u.correo === 'recepcion@odontoflow.pe') u.dni = '40112233';
+        else u.dni = `4000000${u.id}`;
+        changed = true;
+      }
+      if (!u.password_hash) {
+        u.password_hash = u.rol === 'odontologo' ? HASH_DOCTOR_DEMO : HASH_RECEPCION_DEMO;
+        changed = true;
+      }
+    }
+    for (const p of this.localState.pacientes) {
+      if (!this.localState.usuarios.some((u) => u.dni === p.dni)) {
+        const nextId = this.localState.usuarios.reduce((m, u) => Math.max(m, u.id), 0) + 1;
+        this.localState.usuarios.push({
+          id: nextId,
+          dni: p.dni,
+          nombre: p.nombres,
+          rol: 'paciente',
+          especialidad: null,
+          correo: p.correo || `${p.dni}@paciente.odontoflow.pe`,
+          telefono: p.telefono,
+          password_hash: HASH_PACIENTE_DEMO,
+          activo: true,
+        });
+        changed = true;
+      }
+    }
+    if (changed) this.saveLocal();
+  }
+
   private saveLocal(): void {
     if (!this.localState) return;
     fs.writeFileSync(DATA_FILE, JSON.stringify(this.localState, null, 2), 'utf8');
+  }
+
+  async getUsuarioAuthByDni(dni: string): Promise<(AuthUser & { password_hash: string; activo: boolean }) | null> {
+    const cleanDni = dni.trim();
+    if (this.usePostgres && this.pool) {
+      const res = await this.pool.query<{
+        id: number;
+        dni: string;
+        nombre: string;
+        rol: string;
+        especialidad: string | null;
+        correo: string;
+        telefono: string | null;
+        password_hash: string;
+        activo: boolean;
+      }>(
+        'SELECT id, dni, nombre, rol, especialidad, correo, telefono, password_hash, activo FROM usuarios WHERE dni = $1',
+        [cleanDni]
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        id: row.id,
+        dni: row.dni,
+        nombre: row.nombre,
+        rol: normalizarRolUsuario(row.rol),
+        especialidad: row.especialidad,
+        correo: row.correo,
+        telefono: row.telefono,
+        password_hash: row.password_hash || '',
+        activo: row.activo,
+      };
+    }
+
+    const state = this.loadLocal();
+    const u = state.usuarios.find((item) => item.dni === cleanDni);
+    if (!u) return null;
+    return {
+      id: u.id,
+      dni: u.dni,
+      nombre: u.nombre,
+      rol: normalizarRolUsuario(u.rol),
+      especialidad: u.especialidad,
+      correo: u.correo,
+      telefono: u.telefono,
+      password_hash: u.password_hash,
+      activo: u.activo,
+    };
+  }
+
+  async registerPacienteUser(input: {
+    dni: string;
+    nombres: string;
+    apellidos: string;
+    telefono: string;
+    correo: string;
+    password_hash: string;
+  }): Promise<AuthUser> {
+    const cleanDni = input.dni.trim();
+    const nombreCompleto = `${input.nombres.trim()} ${input.apellidos.trim()}`.replace(/\s+/g, ' ');
+    const cleanTel = input.telefono.replace(/\s+/g, '');
+    const cleanCorreo = input.correo.trim().toLowerCase();
+
+    if (this.usePostgres && this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const dupDni = await client.query('SELECT id FROM usuarios WHERE dni = $1', [cleanDni]);
+        if (dupDni.rows.length > 0) {
+          throw new Error('Ya existe una cuenta registrada con ese DNI. Inicia sesión.');
+        }
+        const dupCorreo = await client.query('SELECT id FROM usuarios WHERE LOWER(correo) = $1', [cleanCorreo]);
+        if (dupCorreo.rows.length > 0) {
+          throw new Error('Ese correo electrónico ya está registrado en otra cuenta.');
+        }
+
+        const userRes = await client.query<{
+          id: number;
+          dni: string;
+          nombre: string;
+          rol: string;
+          especialidad: string | null;
+          correo: string;
+          telefono: string | null;
+        }>(
+          `INSERT INTO usuarios (dni, nombre, rol, especialidad, correo, telefono, password_hash, activo)
+           VALUES ($1, $2, 'paciente', NULL, $3, $4, $5, TRUE)
+           RETURNING id, dni, nombre, rol, especialidad, correo, telefono`,
+          [cleanDni, nombreCompleto, cleanCorreo, cleanTel, input.password_hash]
+        );
+
+        const pacExist = await client.query('SELECT id FROM pacientes WHERE dni = $1', [cleanDni]);
+        if (pacExist.rows.length > 0) {
+          await client.query(
+            'UPDATE pacientes SET nombres = $1, telefono = $2, correo = $3 WHERE dni = $4',
+            [nombreCompleto, cleanTel, cleanCorreo, cleanDni]
+          );
+        } else {
+          await client.query(
+            `INSERT INTO pacientes (dni, nombres, telefono, correo, alergias)
+             VALUES ($1, $2, $3, $4, 'Ninguna reportada')`,
+            [cleanDni, nombreCompleto, cleanTel, cleanCorreo]
+          );
+        }
+
+        await client.query('COMMIT');
+        const created = userRes.rows[0];
+        return {
+          id: created.id,
+          dni: created.dni,
+          nombre: created.nombre,
+          rol: 'paciente',
+          especialidad: created.especialidad,
+          correo: created.correo,
+          telefono: created.telefono,
+        };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+
+    const state = this.loadLocal();
+    if (state.usuarios.some((u) => u.dni === cleanDni)) {
+      throw new Error('Ya existe una cuenta registrada con ese DNI. Inicia sesión.');
+    }
+    if (state.usuarios.some((u) => u.correo.toLowerCase() === cleanCorreo)) {
+      throw new Error('Ese correo electrónico ya está registrado en otra cuenta.');
+    }
+
+    const nextUserId = state.usuarios.reduce((m, u) => Math.max(m, u.id), 0) + 1;
+    const newUser: StoredUsuario = {
+      id: nextUserId,
+      dni: cleanDni,
+      nombre: nombreCompleto,
+      rol: 'paciente',
+      especialidad: null,
+      correo: cleanCorreo,
+      telefono: cleanTel,
+      password_hash: input.password_hash,
+      activo: true,
+    };
+    state.usuarios.push(newUser);
+
+    const existingPac = state.pacientes.find((p) => p.dni === cleanDni);
+    if (existingPac) {
+      existingPac.nombres = nombreCompleto;
+      existingPac.telefono = cleanTel;
+      existingPac.correo = cleanCorreo;
+    } else {
+      const nextPacId = state.pacientes.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+      state.pacientes.push({
+        id: nextPacId,
+        dni: cleanDni,
+        nombres: nombreCompleto,
+        telefono: cleanTel,
+        correo: cleanCorreo,
+        fecha_nacimiento: '',
+        alergias: 'Ninguna reportada',
+        creado_en: new Date().toISOString(),
+      });
+    }
+    this.saveLocal();
+
+    return {
+      id: newUser.id,
+      dni: newUser.dni,
+      nombre: newUser.nombre,
+      rol: 'paciente',
+      especialidad: null,
+      correo: newUser.correo,
+      telefono: newUser.telefono,
+    };
   }
 
   private enrichCitas(state: LocalDatabaseState): Cita[] {
@@ -341,16 +678,21 @@ class ClinicRepository {
   async getCatalogos(): Promise<{ odontologos: Usuario[]; servicios: Servicio[] }> {
     if (this.usePostgres && this.pool) {
       const odoRes = await this.pool.query<Usuario>(
-        "SELECT id, nombre, rol, especialidad, correo, activo FROM usuarios WHERE rol = 'Odontologo' AND activo = TRUE ORDER BY id"
+        "SELECT id, dni, nombre, rol, especialidad, correo, telefono, activo FROM usuarios WHERE LOWER(rol) = 'odontologo' AND activo = TRUE ORDER BY id"
       );
       const srvRes = await this.pool.query<Servicio>(
         'SELECT id, nombre, categoria, duracion_min, precio_pen::float8 AS precio_pen, activo FROM servicios WHERE activo = TRUE ORDER BY id'
       );
-      return { odontologos: odoRes.rows, servicios: srvRes.rows };
+      return {
+        odontologos: odoRes.rows.map((o) => ({ ...o, rol: normalizarRolUsuario(o.rol) })),
+        servicios: srvRes.rows,
+      };
     }
     const state = this.loadLocal();
     return {
-      odontologos: state.usuarios.filter((u) => u.rol === 'Odontologo' && u.activo),
+      odontologos: state.usuarios
+        .filter((u) => normalizarRolUsuario(u.rol) === 'odontologo' && u.activo)
+        .map(({ password_hash: _ph, ...rest }) => rest),
       servicios: state.servicios.filter((s) => s.activo),
     };
   }
@@ -383,6 +725,103 @@ class ClinicRepository {
     }
     const state = this.loadLocal();
     return state.pacientes.find((p) => p.dni === dni.trim()) || null;
+  }
+
+  async getHistorialServiciosByPaciente(pacienteId: number): Promise<ServicioHistorialItem[]> {
+    if (this.usePostgres && this.pool) {
+      const res = await this.pool.query<{
+        cita_id: number;
+        codigo_cita: string;
+        fecha_atencion: string;
+        hora: string;
+        servicio_nombre: string;
+        servicio_categoria: string;
+        odontologo_nombre: string;
+        estado_cita: AppointmentStatus;
+        diagnostico: string | null;
+        tratamiento_realizado: string | null;
+        observaciones: string | null;
+        receta: string | null;
+        piezas_json: string | null;
+        monto_pen: number;
+        estado_pago: 'Pendiente' | 'Pagado' | 'Sin orden';
+        numero_comprobante: string | null;
+      }>(
+        `SELECT
+           c.id AS cita_id,
+           c.codigo AS codigo_cita,
+           TO_CHAR(COALESCE(h.fecha, c.fecha), 'YYYY-MM-DD') AS fecha_atencion,
+           c.hora,
+           s.nombre AS servicio_nombre,
+           s.categoria AS servicio_categoria,
+           u.nombre AS odontologo_nombre,
+           c.estado AS estado_cita,
+           h.diagnostico,
+           h.tratamiento_realizado,
+           h.observaciones,
+           h.receta,
+           h.piezas_json,
+           COALESCE(pg.monto_pen, s.precio_pen)::float8 AS monto_pen,
+           COALESCE(pg.estado, 'Sin orden') AS estado_pago,
+           pg.numero_comprobante
+         FROM citas c
+         JOIN servicios s ON s.id = c.servicio_id
+         JOIN usuarios u ON u.id = c.odontologo_id
+         LEFT JOIN historias_clinicas h ON h.cita_id = c.id
+         LEFT JOIN pagos pg ON pg.cita_id = c.id
+         WHERE c.paciente_id = $1
+         ORDER BY c.fecha DESC, c.hora DESC, c.id DESC`,
+        [pacienteId]
+      );
+
+      return res.rows.map((r) => ({
+        cita_id: r.cita_id,
+        codigo_cita: r.codigo_cita,
+        fecha_atencion: r.fecha_atencion,
+        hora: r.hora,
+        servicio_nombre: r.servicio_nombre,
+        servicio_categoria: r.servicio_categoria,
+        odontologo_nombre: r.odontologo_nombre,
+        estado_cita: r.estado_cita,
+        diagnostico: r.diagnostico,
+        tratamiento_realizado: r.tratamiento_realizado,
+        observaciones: r.observaciones,
+        receta: r.receta,
+        piezas: r.piezas_json ? (JSON.parse(r.piezas_json) as ToothFinding[]) : [],
+        monto_pen: Number(r.monto_pen || 0),
+        estado_pago: r.estado_pago,
+        numero_comprobante: r.numero_comprobante,
+      }));
+    }
+
+    const state = this.loadLocal();
+    return state.citas
+      .filter((c) => c.paciente_id === pacienteId)
+      .sort((a, b) => `${b.fecha} ${b.hora}`.localeCompare(`${a.fecha} ${a.hora}`))
+      .map((c) => {
+        const srv = state.servicios.find((s) => s.id === c.servicio_id);
+        const odo = state.usuarios.find((u) => u.id === c.odontologo_id);
+        const hist = state.historias.find((h) => h.cita_id === c.id);
+        const pago = state.pagos.find((pg) => pg.cita_id === c.id);
+        return {
+          cita_id: c.id,
+          codigo_cita: c.codigo,
+          fecha_atencion: hist?.fecha || c.fecha,
+          hora: c.hora,
+          servicio_nombre: srv?.nombre || 'Servicio dental',
+          servicio_categoria: srv?.categoria || 'General',
+          odontologo_nombre: odo?.nombre || 'Odontólogo',
+          estado_cita: c.estado,
+          diagnostico: hist?.diagnostico || null,
+          tratamiento_realizado: hist?.tratamiento_realizado || null,
+          observaciones: hist?.observaciones || null,
+          receta: hist?.receta || null,
+          piezas: hist?.piezas || [],
+          monto_pen: Number(pago?.monto_pen ?? srv?.precio_pen ?? 0),
+          estado_pago: pago?.estado || 'Sin orden',
+          numero_comprobante: pago?.numero_comprobante || null,
+        };
+      });
   }
 
   async createOrUpdatePaciente(input: {
