@@ -1,0 +1,64 @@
+-- =============================================================================
+-- MIGRACIÓN PARA NEON (PostgreSQL) — EJECUTAR EN EL SQL EDITOR DE NEON
+-- Actualiza una base de datos existente sin borrar datos previos
+-- =============================================================================
+
+-- 1. Agregar hora de llegada en sala de espera a la tabla citas
+ALTER TABLE citas
+  ADD COLUMN IF NOT EXISTS hora_llegada TIMESTAMP;
+
+-- 2. Agregar desglose exacto de cobro y referencia al odontólogo en la tabla pagos
+ALTER TABLE pagos
+  ADD COLUMN IF NOT EXISTS odontologo_id INTEGER REFERENCES usuarios(id),
+  ADD COLUMN IF NOT EXISTS monto_base_pen NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS monto_adicional_pen NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS nota_cobro TEXT;
+
+-- 3. Rellenar monto_base_pen en pagos antiguos si estaban en 0
+UPDATE pagos
+SET monto_base_pen = monto_pen
+WHERE monto_base_pen = 0 AND monto_pen > 0;
+
+-- 4. Índice para acelerar la vista de sala de espera por odontólogo y estado
+CREATE INDEX IF NOT EXISTS idx_citas_estado_odontologo ON citas(estado, odontologo_id);
+
+-- =============================================================================
+-- DATOS DE PRUEBA PARA VERIFICAR LOS 3 ROLES (OPCIONAL)
+-- =============================================================================
+
+INSERT INTO pacientes (dni, nombres, telefono, correo, alergias) VALUES
+  ('72485190', 'Mateo Huamán Salazar', '964215870', 'mateo.huaman@correo.pe', 'Ninguna reportada'),
+  ('45891234', 'Camila Rojas Astucuri', '954889120', 'camila.rojas@correo.pe', 'Penicilina'),
+  ('70912456', 'Rodrigo Córdova Pérez', '987441029', 'rodrigo.c@correo.pe', 'Ninguna reportada')
+ON CONFLICT (dni) DO NOTHING;
+
+-- Cita en sala de espera para probar vista del Odontólogo (Dra. Valeria Mendoza)
+INSERT INTO citas (codigo, paciente_id, odontologo_id, servicio_id, fecha, hora, estado, hora_llegada, motivo)
+SELECT
+  'CITA-2026-0101',
+  p.id,
+  (SELECT id FROM usuarios WHERE rol = 'Odontologo' ORDER BY id LIMIT 1),
+  (SELECT id FROM servicios WHERE nombre LIKE 'Curación%' LIMIT 1),
+  CURRENT_DATE,
+  '10:30',
+  'En Espera',
+  CURRENT_TIMESTAMP,
+  'Sensibilidad en molar superior derecho'
+FROM pacientes p
+WHERE p.dni = '45891234'
+ON CONFLICT (codigo) DO NOTHING;
+
+-- Cita programada para probar vista de Recepcionista
+INSERT INTO citas (codigo, paciente_id, odontologo_id, servicio_id, fecha, hora, estado, motivo)
+SELECT
+  'CITA-2026-0102',
+  p.id,
+  (SELECT id FROM usuarios WHERE rol = 'Odontologo' ORDER BY id DESC LIMIT 1),
+  (SELECT id FROM servicios WHERE nombre LIKE 'Profilaxis%' LIMIT 1),
+  CURRENT_DATE,
+  '11:30',
+  'Programada',
+  'Limpieza dental preventiva'
+FROM pacientes p
+WHERE p.dni = '70912456'
+ON CONFLICT (codigo) DO NOTHING;

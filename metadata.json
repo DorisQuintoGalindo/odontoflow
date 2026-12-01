@@ -1,0 +1,6 @@
+{
+  "name": "OdontoFlow - Gestión Dental",
+  "description": "Sistema web integral de gestión de citas, historias clínicas odontológicas, odontograma y caja para consultorios dentales.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
