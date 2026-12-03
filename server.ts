@@ -158,10 +158,11 @@ async function startServer() {
       if (!paciente) {
         return res.status(404).json({ error: 'Perfil de paciente no encontrado.' });
       }
-      const [citas, allPagos, catalogos] = await Promise.all([
+      const [citas, allPagos, catalogos, gamificacion] = await Promise.all([
         db.getCitas({ dni: paciente.dni }),
         db.getPagos(),
         db.getCatalogos(),
+        db.getGamificacionPaciente(paciente.id),
       ]);
       const pagos = allPagos.filter((p) => p.paciente_id === paciente.id);
       res.json({
@@ -170,6 +171,7 @@ async function startServer() {
         pagos,
         odontologos: catalogos.odontologos,
         servicios: catalogos.servicios,
+        gamificacion,
       });
     } catch (error) {
       res.status(500).json({ error: (error as Error).message });
@@ -208,6 +210,26 @@ async function startServer() {
       });
 
       res.status(201).json(cita);
+    } catch (error) {
+      res.status(400).json({ error: (error as Error).message });
+    }
+  });
+
+  app.post('/api/portal/canjear-premio', requireAuth, requireRole('paciente'), async (req: AuthenticatedRequest, res) => {
+    try {
+      const { premio_id } = req.body as { premio_id?: string };
+      if (!premio_id || typeof premio_id !== 'string') {
+        return res.status(400).json({ error: 'Selecciona un premio válido para canjear.' });
+      }
+
+      const paciente = await db.getPacienteByDni(req.authUser!.dni);
+      if (!paciente) {
+        return res.status(404).json({ error: 'Perfil de paciente no encontrado.' });
+      }
+
+      const canje = await db.canjearPremioPaciente(paciente.id, premio_id);
+      const gamificacion = await db.getGamificacionPaciente(paciente.id);
+      res.status(201).json({ canje, gamificacion });
     } catch (error) {
       res.status(400).json({ error: (error as Error).message });
     }
@@ -285,7 +307,6 @@ async function startServer() {
       try {
         const fecha = typeof req.query.fecha === 'string' ? req.query.fecha : undefined;
         const estado = typeof req.query.estado === 'string' ? req.query.estado : undefined;
-        // El odontólogo ve únicamente las citas asignadas a su consultorio
         const odontologoId =
           req.authUser!.rol === 'odontologo'
             ? req.authUser!.id

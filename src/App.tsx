@@ -13,8 +13,10 @@ import { ReceiptModal } from './components/ReceiptModal';
 import type {
   AppointmentStatus,
   AuthUser,
+  CanjePremio,
   Cita,
   ExchangeRateInfo,
+  GamificacionPaciente,
   HolidayInfo,
   Paciente,
   Pago,
@@ -35,6 +37,7 @@ export default function App() {
   const [pagos, setPagos] = useState<Pago[]>([]);
   const [odontologos, setOdontologos] = useState<Usuario[]>([]);
   const [servicios, setServicios] = useState<Servicio[]>([]);
+  const [gamificacion, setGamificacion] = useState<GamificacionPaciente | null>(null);
   const [exchangeRate, setExchangeRate] = useState<ExchangeRateInfo | null>(null);
   const [feriados, setFeriados] = useState<HolidayInfo[]>([]);
 
@@ -61,6 +64,7 @@ export default function App() {
     setPagos([]);
     setOdontologos([]);
     setServicios([]);
+    setGamificacion(null);
     setSelectedCitaId(null);
     setActiveReceipt(null);
     setNewCitaModalOpen(false);
@@ -107,6 +111,7 @@ export default function App() {
         setPagos(data.pagos || []);
         setOdontologos(data.odontologos || []);
         setServicios(data.servicios || []);
+        setGamificacion(data.gamificacion || null);
       } else if (user.rol === 'recepcionista') {
         const [catRes, citasRes, pagosRes] = await Promise.all([
           authFetch('/api/catalogos'),
@@ -202,6 +207,24 @@ export default function App() {
     }
     await loadRoleData();
     return data;
+  };
+
+  const handleRedeemReward = async (premioId: string): Promise<CanjePremio> => {
+    const res = await authFetch('/api/portal/canjear-premio', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ premio_id: premioId }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'No se pudo canjear el premio.');
+    }
+    if (data.gamificacion) {
+      setGamificacion(data.gamificacion);
+    } else {
+      await loadRoleData();
+    }
+    return data.canje;
   };
 
   const handleCreateCita = async (payload: {
@@ -304,7 +327,9 @@ export default function App() {
       throw new Error(data.error || 'No se pudo procesar el cobro.');
     }
     await loadRoleData();
-    showToast(`Pago registrado: Comprobante ${data.numero_comprobante}.`);
+    showToast(
+      `Pago registrado (${data.numero_comprobante}). +${data.puntos_ganados_visita ?? 0} pts abonados.`
+    );
     return data;
   };
 
@@ -333,7 +358,7 @@ export default function App() {
           {errorBanner && (
             <div
               role="alert"
-              className="max-w-xl mx-auto mb-4 flex items-center justify-between gap-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm"
+              className="max-w-3xl mx-auto mb-4 flex items-center justify-between gap-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm"
             >
               <span>{errorBanner}</span>
               <button
@@ -353,8 +378,10 @@ export default function App() {
             feriados={feriados}
             citas={citas}
             pagos={pagos}
+            gamificacion={gamificacion}
             loading={loading}
             onBookCita={handleBookPortalCita}
+            onRedeemReward={handleRedeemReward}
             onViewReceipt={(p) => setActiveReceipt(p)}
           />
         </main>
@@ -369,7 +396,6 @@ export default function App() {
   ).length;
   const porCobrarCount = pagos.filter((p) => p.estado === 'Pendiente').length;
 
-  // Garantiza que activeTab corresponda únicamente al rol autenticado
   const effectiveTab: ActiveTab =
     user.rol === 'recepcionista'
       ? activeTab === 'caja'

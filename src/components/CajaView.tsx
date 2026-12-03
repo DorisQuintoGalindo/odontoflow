@@ -1,7 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Receipt, RefreshCw } from 'lucide-react';
+import { MessageCircle, Receipt, RefreshCw } from 'lucide-react';
 import type { ExchangeRateInfo, Pago, PaymentMethod } from '../types/clinic';
-import { calcularResumenCaja, convertirPenAUsd } from '../utils/clinicRules';
+import {
+  buildWhatsAppReceiptUrl,
+  calcularResumenCaja,
+  convertirPenAUsd,
+} from '../utils/clinicRules';
 
 interface CajaViewProps {
   pagos: Pago[];
@@ -52,6 +56,7 @@ export function CajaView({
 
   return (
     <div className="space-y-6">
+      {/* Resumen de Caja + Tipo de Cambio en vivo */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs font-medium text-slate-500">Ingresos Cobrados (PEN)</p>
@@ -105,12 +110,13 @@ export function CajaView({
         </div>
       </section>
 
+      {/* Órdenes de cobro enviadas por el Odontólogo con desglose exacto */}
       <section className="bg-white border border-slate-200 rounded-xl p-5">
         <h2 className="font-display text-base font-semibold text-slate-900">
           Órdenes de Cobro Pendientes ({pendientes.length})
         </h2>
         <p className="text-xs text-slate-500 mt-0.5">
-          Montos calculados directamente desde el consultorio con tarifa base más adicionales para evitar errores en mostrador.
+          Montos calculados desde consultorio con tarifa base más adicionales; al cobrar se abonan los puntos de Racha de Salud.
         </p>
 
         {pendientes.length === 0 ? (
@@ -203,6 +209,7 @@ export function CajaView({
         )}
       </section>
 
+      {/* Historial de comprobantes emitidos */}
       <section className="bg-white border border-slate-200 rounded-xl p-5">
         <h2 className="font-display text-base font-semibold text-slate-900">
           Comprobantes Emitidos ({pagados.length})
@@ -222,34 +229,48 @@ export function CajaView({
                   <th className="py-3 px-3">Concepto</th>
                   <th className="py-3 px-3">Método</th>
                   <th className="py-3 px-3 text-right">Total</th>
-                  <th className="py-3 px-3 text-right">Boleta</th>
+                  <th className="py-3 px-3 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {pagados.map((p) => (
                   <tr key={p.id}>
-                    <td className="py-3 px-3 font-mono-tabular font-semibold text-teal-700">
+                    <td className="py-3 px-3 font-mono-tabular font-semibold text-teal-700 whitespace-nowrap">
                       {p.numero_comprobante}
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-medium text-slate-900">{p.paciente_nombre}</div>
-                      <div className="font-mono-tabular text-xs text-slate-500">DNI {p.paciente_dni}</div>
+                      <div className="font-mono-tabular text-xs text-slate-500">
+                        DNI {p.paciente_dni} · +{p.puntos_ganados_visita ?? 0} pts
+                      </div>
                     </td>
                     <td className="py-3 px-3 text-slate-700">{p.concepto}</td>
-                    <td className="py-3 px-3 text-slate-700">{p.metodo_pago}</td>
-                    <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-slate-900">
+                    <td className="py-3 px-3 text-slate-700 whitespace-nowrap">{p.metodo_pago}</td>
+                    <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap">
                       S/ {Number(p.monto_pen).toFixed(2)}
                     </td>
-                    <td className="py-3 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onViewReceipt(p)}
-                        aria-label={`Ver comprobante ${p.numero_comprobante}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium"
-                      >
-                        <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Ver Boleta</span>
-                      </button>
+                    <td className="py-3 px-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <a
+                          href={buildWhatsAppReceiptUrl(p)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Enviar boleta ${p.numero_comprobante} por WhatsApp`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-medium whitespace-nowrap shrink-0"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>WhatsApp</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => onViewReceipt(p)}
+                          aria-label={`Ver comprobante ${p.numero_comprobante}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap shrink-0"
+                        >
+                          <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Ver Boleta</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

@@ -20,6 +20,50 @@ export type ToothCondition =
 export type PaymentMethod = 'Efectivo' | 'Yape / Plin' | 'Tarjeta' | 'Transferencia';
 export type PaymentStatus = 'Pendiente' | 'Pagado';
 
+export type NivelSaludNombre = 'Bronce' | 'Plata' | 'Oro';
+
+export interface NivelSaludInfo {
+  nivel: NivelSaludNombre;
+  titulo: string;
+  minPuntos: number;
+  siguienteNivel: NivelSaludNombre | null;
+  puntosFaltantesSiguiente: number;
+  progresoPct: number;
+}
+
+export interface MovimientoPuntos {
+  id: number;
+  paciente_id: number;
+  pago_id?: number | null;
+  tipo: 'bienvenida' | 'prevencion' | 'puntualidad' | 'tratamiento' | 'canje';
+  puntos: number;
+  descripcion: string;
+  creado_en: string;
+}
+
+export interface CanjePremio {
+  id: number;
+  paciente_id: number;
+  codigo_cupon: string;
+  premio_id: string;
+  premio_nombre: string;
+  puntos_costo: number;
+  estado: 'Activo' | 'Usado';
+  creado_en: string;
+}
+
+export interface GamificacionPaciente {
+  puntos_salud: number;
+  racha_semestral: number;
+  ultima_limpieza_fecha: string | null;
+  nivel: NivelSaludInfo;
+  proxima_limpieza_fecha: string | null;
+  dias_para_proxima_limpieza: number | null;
+  en_ventana_racha: boolean;
+  movimientos: MovimientoPuntos[];
+  canjes: CanjePremio[];
+}
+
 export interface AuthUser {
   id: number;
   dni: string;
@@ -49,6 +93,9 @@ export interface Paciente {
   correo: string;
   fecha_nacimiento: string;
   alergias: string;
+  puntos_salud?: number;
+  racha_semestral?: number;
+  ultima_limpieza_fecha?: string | null;
   creado_en: string;
 }
 
@@ -83,6 +130,7 @@ export interface Cita {
   servicio_nombre?: string;
   servicio_precio?: number;
   servicio_duracion?: number;
+  servicio_categoria?: string;
 }
 
 export interface ToothFinding {
@@ -134,6 +182,7 @@ export interface Pago {
   odontologo_nombre?: string;
   paciente_nombre?: string;
   paciente_dni?: string;
+  paciente_telefono?: string;
   concepto: string;
   monto_base_pen: number;
   monto_adicional_pen: number;
@@ -145,6 +194,9 @@ export interface Pago {
   estado: PaymentStatus;
   fecha_pago: string | null;
   creado_en: string;
+  puntos_ganados_visita?: number;
+  paciente_puntos_actuales?: number;
+  paciente_nivel?: NivelSaludNombre;
 }
 
 export interface ExchangeRateInfo {

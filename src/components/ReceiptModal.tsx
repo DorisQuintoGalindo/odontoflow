@@ -1,5 +1,7 @@
-import { Printer, X } from 'lucide-react';
+import { MessageCircle, Printer, X } from 'lucide-react';
+import { CLINIC_CONFIG } from '../config/clinicConfig';
 import type { Pago } from '../types/clinic';
+import { buildWhatsAppReceiptUrl, calcularNivelSalud } from '../utils/clinicRules';
 
 interface ReceiptModalProps {
   pago: Pago | null;
@@ -53,6 +55,9 @@ export function ReceiptModal({ pago, onClose }: ReceiptModalProps) {
 
   const qrPayload = `${pago.numero_comprobante || 'RECIBO'}|DNI:${pago.paciente_dni}|PEN:${pago.monto_pen}`;
   const qrCells = buildQrCells(qrPayload);
+  const whatsappUrl = buildWhatsAppReceiptUrl(pago);
+  const nivelLabel =
+    pago.paciente_nivel || calcularNivelSalud(pago.paciente_puntos_actuales ?? 10).nivel;
 
   return (
     <div
@@ -61,7 +66,7 @@ export function ReceiptModal({ pago, onClose }: ReceiptModalProps) {
       aria-modal="true"
       aria-labelledby="receipt-modal-title"
     >
-      <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6">
+      <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 max-h-[92vh] overflow-y-auto">
         <div className="no-print flex items-center justify-between pb-4 border-b border-slate-200">
           <h2 id="receipt-modal-title" className="font-display text-base font-semibold text-slate-900">
             Comprobante de Pago
@@ -78,8 +83,10 @@ export function ReceiptModal({ pago, onClose }: ReceiptModalProps) {
 
         <div className="py-5 space-y-4 text-sm">
           <div className="text-center border-b border-dashed border-slate-300 pb-4">
-            <p className="font-display text-base font-bold text-slate-900">Clínica Dental OdontoFlow</p>
-            <p className="text-xs text-slate-500">Av. Giráldez 420, Huancayo · RUC 20601234561</p>
+            <p className="font-display text-base font-bold text-slate-900">{CLINIC_CONFIG.nombre}</p>
+            <p className="text-xs text-slate-500">
+              {CLINIC_CONFIG.direccion} · RUC {CLINIC_CONFIG.ruc}
+            </p>
             <p className="font-mono-tabular text-sm font-semibold text-teal-700 mt-2">
               BOLETA ELECTRÓNICA {pago.numero_comprobante || 'PENDIENTE'}
             </p>
@@ -125,6 +132,24 @@ export function ReceiptModal({ pago, onClose }: ReceiptModalProps) {
             )}
           </div>
 
+          {pago.estado === 'Pagado' && (
+            <div className="p-3 rounded-lg bg-teal-50/70 border border-teal-200 text-xs space-y-1">
+              <p className="font-semibold text-teal-900">Resumen Racha de Salud</p>
+              <div className="flex justify-between text-teal-800">
+                <span>Puntos en esta visita</span>
+                <span className="font-mono-tabular font-semibold">
+                  +{pago.puntos_ganados_visita ?? 0} pts
+                </span>
+              </div>
+              <div className="flex justify-between text-teal-800">
+                <span>Saldo acumulado · Nivel</span>
+                <span className="font-mono-tabular font-semibold">
+                  {pago.paciente_puntos_actuales ?? 0} pts · {nivelLabel}
+                </span>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col items-center pt-1">
             <svg
               viewBox="0 0 15 15"
@@ -145,26 +170,41 @@ export function ReceiptModal({ pago, onClose }: ReceiptModalProps) {
                 ) : null
               )}
             </svg>
-            <p className="text-xs text-slate-500 mt-2">Comprobante verificado en OdontoFlow</p>
+            <p className="text-xs text-slate-500 mt-2">
+              Comprobante verificado en {CLINIC_CONFIG.nombreCorto}
+            </p>
           </div>
         </div>
 
-        <div className="no-print flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-lg border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50"
-          >
-            Cerrar
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium"
-          >
-            <Printer className="w-4 h-4" aria-hidden="true" />
-            <span>Imprimir</span>
-          </button>
+        <div className="no-print space-y-2.5 pt-4 border-t border-slate-200">
+          {pago.estado === 'Pagado' && (
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Enviar / Recibir Boleta por WhatsApp</span>
+            </a>
+          )}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg border border-slate-200 text-slate-700 text-xs font-medium hover:bg-slate-50 whitespace-nowrap"
+            >
+              Cerrar
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium whitespace-nowrap"
+            >
+              <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Imprimir</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -1,11 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Pool } from 'pg';
+import { PREMIOS_CATALOGO } from '../src/config/clinicConfig';
 import type {
   AppointmentStatus,
   AuthUser,
+  CanjePremio,
   Cita,
+  GamificacionPaciente,
   HistoriaClinica,
+  MovimientoPuntos,
   Paciente,
   Pago,
   PaymentMethod,
@@ -15,8 +19,12 @@ import type {
   Usuario,
 } from '../src/types/clinic';
 import {
+  calcularNivelSalud,
+  calcularProximaLimpieza,
+  calcularPuntosVisita,
   calcularTotalOrdenCobro,
   generarCodigoCita,
+  generarCodigoCupon,
   generarNumeroComprobante,
   hayCruceDeHorario,
   normalizarRolUsuario,
@@ -36,6 +44,8 @@ interface LocalDatabaseState {
   citas: Cita[];
   historias: HistoriaClinica[];
   pagos: Pago[];
+  movimientos_puntos: MovimientoPuntos[];
+  canjes_premios: CanjePremio[];
 }
 
 const DATA_FILE = path.resolve(process.cwd(), 'database', 'local-data.json');
@@ -45,12 +55,38 @@ const HASH_DOCTOR_DEMO = '$2b$10$sGbHh6CaSybDywNGfITi/OrKUkmyXYdub9MvmXHBH176nmQ
 const HASH_RECEPCION_DEMO = '$2b$10$qR/llEKj0TfGCGNMtbbBu.vhp08l2xNh0sKi9w3gM8FCOSjJmV3gq';
 const HASH_PACIENTE_DEMO = '$2b$10$JVdxy0.BY4B5P3PzcdtXwePk23b/YMASgsaZlzycunUYeTuhazxCu';
 
+const CATALOGO_SERVICIOS_BASE: Array<Omit<Servicio, 'id' | 'activo'>> = [
+  { nombre: 'Consulta y Diagnóstico Integral', categoria: 'Diagnóstico', duracion_min: 30, precio_pen: 50 },
+  { nombre: 'Profilaxis y Limpieza Ultrasónica', categoria: 'Prevención', duracion_min: 45, precio_pen: 110 },
+  { nombre: 'Curación con Resina Estética', categoria: 'Operatoria', duracion_min: 45, precio_pen: 140 },
+  { nombre: 'Endodoncia Unirradicular', categoria: 'Endodoncia', duracion_min: 60, precio_pen: 320 },
+  { nombre: 'Extracción Dental Simple', categoria: 'Cirugía', duracion_min: 40, precio_pen: 120 },
+  { nombre: 'Blanqueamiento Dental LED', categoria: 'Estética', duracion_min: 60, precio_pen: 380 },
+  { nombre: 'Destartraje y Raspaje Periodontal', categoria: 'Periodoncia', duracion_min: 60, precio_pen: 180 },
+  { nombre: 'Ortodoncia: Evaluación y Plan de Brackets', categoria: 'Ortodoncia', duracion_min: 45, precio_pen: 150 },
+  { nombre: 'Control Mensual de Ortodoncia', categoria: 'Ortodoncia', duracion_min: 30, precio_pen: 120 },
+  { nombre: 'Corona de Porcelana / Zirconio', categoria: 'Rehabilitación', duracion_min: 60, precio_pen: 850 },
+  { nombre: 'Prótesis Parcial Removible', categoria: 'Rehabilitación', duracion_min: 60, precio_pen: 650 },
+  { nombre: 'Extracción de Tercera Molar (Muela del Juicio)', categoria: 'Cirugía', duracion_min: 60, precio_pen: 280 },
+  { nombre: 'Sellantes Dentales Preventivos', categoria: 'Prevención', duracion_min: 30, precio_pen: 75 },
+  { nombre: 'Aplicación de Flúor Barniz', categoria: 'Prevención', duracion_min: 25, precio_pen: 65 },
+  { nombre: 'Carilla Estética de Resina', categoria: 'Estética', duracion_min: 60, precio_pen: 290 },
+  { nombre: 'Férula de Relajamiento (Bruxismo)', categoria: 'Rehabilitación', duracion_min: 45, precio_pen: 260 },
+];
+
 function getTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function getDaysAgoIso(days: number): string {
+  const dt = new Date();
+  dt.setDate(dt.getDate() - days);
+  return dt.toISOString().slice(0, 10);
+}
+
 function buildInitialSeed(): LocalDatabaseState {
   const hoy = getTodayIso();
+  const hace185Dias = getDaysAgoIso(185);
   const mananaDate = new Date();
   mananaDate.setDate(mananaDate.getDate() + 1);
   const manana = mananaDate.toISOString().slice(0, 10);
@@ -135,56 +171,11 @@ function buildInitialSeed(): LocalDatabaseState {
         activo: true,
       },
     ],
-    servicios: [
-      {
-        id: 1,
-        nombre: 'Consulta y Diagnóstico Integral',
-        categoria: 'Diagnóstico',
-        duracion_min: 30,
-        precio_pen: 50,
-        activo: true,
-      },
-      {
-        id: 2,
-        nombre: 'Profilaxis y Limpieza Ultrasónica',
-        categoria: 'Prevención',
-        duracion_min: 45,
-        precio_pen: 110,
-        activo: true,
-      },
-      {
-        id: 3,
-        nombre: 'Curación con Resina Estética',
-        categoria: 'Operatoria',
-        duracion_min: 45,
-        precio_pen: 140,
-        activo: true,
-      },
-      {
-        id: 4,
-        nombre: 'Endodoncia Unirradicular',
-        categoria: 'Endodoncia',
-        duracion_min: 60,
-        precio_pen: 320,
-        activo: true,
-      },
-      {
-        id: 5,
-        nombre: 'Extracción Dental Simple',
-        categoria: 'Cirugía',
-        duracion_min: 40,
-        precio_pen: 120,
-        activo: true,
-      },
-      {
-        id: 6,
-        nombre: 'Blanqueamiento Dental LED',
-        categoria: 'Estética',
-        duracion_min: 60,
-        precio_pen: 380,
-        activo: true,
-      },
-    ],
+    servicios: CATALOGO_SERVICIOS_BASE.map((srv, idx) => ({
+      id: idx + 1,
+      ...srv,
+      activo: true,
+    })),
     pacientes: [
       {
         id: 1,
@@ -194,6 +185,9 @@ function buildInitialSeed(): LocalDatabaseState {
         correo: 'mateo.huaman@correo.pe',
         fecha_nacimiento: '1996-05-14',
         alergias: 'Ninguna reportada',
+        puntos_salud: 110,
+        racha_semestral: 0,
+        ultima_limpieza_fecha: hoy,
         creado_en: `${hoy}T08:30:00Z`,
       },
       {
@@ -204,6 +198,9 @@ function buildInitialSeed(): LocalDatabaseState {
         correo: 'camila.rojas@correo.pe',
         fecha_nacimiento: '1992-11-03',
         alergias: 'Penicilina',
+        puntos_salud: 10,
+        racha_semestral: 0,
+        ultima_limpieza_fecha: null,
         creado_en: `${hoy}T08:45:00Z`,
       },
       {
@@ -214,6 +211,9 @@ function buildInitialSeed(): LocalDatabaseState {
         correo: 'rodrigo.c@correo.pe',
         fecha_nacimiento: '2001-02-22',
         alergias: 'Ninguna reportada',
+        puntos_salud: 10,
+        racha_semestral: 0,
+        ultima_limpieza_fecha: null,
         creado_en: `${hoy}T09:00:00Z`,
       },
       {
@@ -224,6 +224,9 @@ function buildInitialSeed(): LocalDatabaseState {
         correo: 'doris.quinto@correo.pe',
         fecha_nacimiento: '1999-08-18',
         alergias: 'Ninguna reportada',
+        puntos_salud: 260,
+        racha_semestral: 1,
+        ultima_limpieza_fecha: hace185Dias,
         creado_en: `${hoy}T09:05:00Z`,
       },
     ],
@@ -323,6 +326,81 @@ function buildInitialSeed(): LocalDatabaseState {
         creado_en: `${hoy}T09:40:00Z`,
       },
     ],
+    movimientos_puntos: [
+      {
+        id: 1,
+        paciente_id: 1,
+        pago_id: null,
+        tipo: 'bienvenida',
+        puntos: 10,
+        descripcion: 'Bono de bienvenida a Racha de Salud OdontoFlow',
+        creado_en: `${hoy}T08:30:00Z`,
+      },
+      {
+        id: 2,
+        paciente_id: 1,
+        pago_id: 1,
+        tipo: 'prevencion',
+        puntos: 100,
+        descripcion: 'Profilaxis y Limpieza Ultrasónica (B001-00001)',
+        creado_en: `${hoy}T09:45:00Z`,
+      },
+      {
+        id: 3,
+        paciente_id: 2,
+        pago_id: null,
+        tipo: 'bienvenida',
+        puntos: 10,
+        descripcion: 'Bono de bienvenida a Racha de Salud OdontoFlow',
+        creado_en: `${hoy}T08:45:00Z`,
+      },
+      {
+        id: 4,
+        paciente_id: 3,
+        pago_id: null,
+        tipo: 'bienvenida',
+        puntos: 10,
+        descripcion: 'Bono de bienvenida a Racha de Salud OdontoFlow',
+        creado_en: `${hoy}T09:00:00Z`,
+      },
+      {
+        id: 5,
+        paciente_id: 4,
+        pago_id: null,
+        tipo: 'bienvenida',
+        puntos: 10,
+        descripcion: 'Bono de bienvenida a Racha de Salud OdontoFlow',
+        creado_en: `${hace185Dias}T09:00:00Z`,
+      },
+      {
+        id: 6,
+        paciente_id: 4,
+        pago_id: null,
+        tipo: 'prevencion',
+        puntos: 100,
+        descripcion: 'Profilaxis preventiva inicial',
+        creado_en: `${hace185Dias}T09:30:00Z`,
+      },
+      {
+        id: 7,
+        paciente_id: 4,
+        pago_id: null,
+        tipo: 'prevencion',
+        puntos: 100,
+        descripcion: 'Limpieza ultrasónica de control semestral',
+        creado_en: `${hace185Dias}T10:00:00Z`,
+      },
+      {
+        id: 8,
+        paciente_id: 4,
+        pago_id: null,
+        tipo: 'puntualidad',
+        puntos: 50,
+        descripcion: 'Bono de puntualidad semestral (+1 racha)',
+        creado_en: `${hace185Dias}T10:00:00Z`,
+      },
+    ],
+    canjes_premios: [],
   };
 }
 
@@ -352,6 +430,10 @@ class ClinicRepository {
           ALTER TABLE usuarios
             ADD CONSTRAINT usuarios_rol_check
             CHECK (rol IN ('paciente', 'recepcionista', 'odontologo', 'admin'));
+          ALTER TABLE pacientes
+            ADD COLUMN IF NOT EXISTS puntos_salud INTEGER NOT NULL DEFAULT 10,
+            ADD COLUMN IF NOT EXISTS racha_semestral INTEGER NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS ultima_limpieza_fecha DATE;
           ALTER TABLE citas ADD COLUMN IF NOT EXISTS hora_llegada TIMESTAMP;
           ALTER TABLE pagos
             ADD COLUMN IF NOT EXISTS odontologo_id INTEGER REFERENCES usuarios(id),
@@ -359,6 +441,28 @@ class ClinicRepository {
             ADD COLUMN IF NOT EXISTS monto_adicional_pen NUMERIC(10, 2) NOT NULL DEFAULT 0,
             ADD COLUMN IF NOT EXISTS nota_cobro TEXT;
           UPDATE pagos SET monto_base_pen = monto_pen WHERE monto_base_pen = 0 AND monto_pen > 0;
+          CREATE TABLE IF NOT EXISTS movimientos_puntos (
+            id SERIAL PRIMARY KEY,
+            paciente_id INTEGER NOT NULL REFERENCES pacientes(id) ON DELETE CASCADE,
+            pago_id INTEGER REFERENCES pagos(id) ON DELETE SET NULL,
+            tipo VARCHAR(30) NOT NULL CHECK (tipo IN ('bienvenida', 'prevencion', 'puntualidad', 'tratamiento', 'canje')),
+            puntos INTEGER NOT NULL,
+            descripcion TEXT NOT NULL,
+            creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE TABLE IF NOT EXISTS canjes_premios (
+            id SERIAL PRIMARY KEY,
+            paciente_id INTEGER NOT NULL REFERENCES pacientes(id) ON DELETE CASCADE,
+            codigo_cupon VARCHAR(30) UNIQUE NOT NULL,
+            premio_id VARCHAR(60) NOT NULL,
+            premio_nombre VARCHAR(180) NOT NULL,
+            puntos_costo INTEGER NOT NULL CHECK (puntos_costo > 0),
+            estado VARCHAR(20) NOT NULL DEFAULT 'Activo' CHECK (estado IN ('Activo', 'Usado')),
+            creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE INDEX IF NOT EXISTS idx_movimientos_paciente ON movimientos_puntos(paciente_id);
+          CREATE INDEX IF NOT EXISTS idx_movimientos_pago ON movimientos_puntos(pago_id);
+          CREATE INDEX IF NOT EXISTS idx_canjes_paciente ON canjes_premios(paciente_id);
           UPDATE usuarios
             SET dni = '40223344',
                 telefono = COALESCE(telefono, '964100200'),
@@ -401,6 +505,61 @@ class ClinicRepository {
           FROM pacientes p
           WHERE NOT EXISTS (SELECT 1 FROM usuarios u WHERE u.dni = p.dni);
           CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_dni ON usuarios(dni);
+          INSERT INTO servicios (nombre, categoria, duracion_min, precio_pen, activo)
+          SELECT v.nombre, v.categoria, v.duracion_min, v.precio_pen, TRUE
+          FROM (
+            VALUES
+              ('Destartraje y Raspaje Periodontal', 'Periodoncia', 60, 180.00),
+              ('Ortodoncia: Evaluación y Plan de Brackets', 'Ortodoncia', 45, 150.00),
+              ('Control Mensual de Ortodoncia', 'Ortodoncia', 30, 120.00),
+              ('Corona de Porcelana / Zirconio', 'Rehabilitación', 60, 850.00),
+              ('Prótesis Parcial Removible', 'Rehabilitación', 60, 650.00),
+              ('Extracción de Tercera Molar (Muela del Juicio)', 'Cirugía', 60, 280.00),
+              ('Sellantes Dentales Preventivos', 'Prevención', 30, 75.00),
+              ('Aplicación de Flúor Barniz', 'Prevención', 25, 65.00),
+              ('Carilla Estética de Resina', 'Estética', 60, 290.00),
+              ('Férula de Relajamiento (Bruxismo)', 'Rehabilitación', 45, 260.00)
+          ) AS v(nombre, categoria, duracion_min, precio_pen)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM servicios s WHERE LOWER(BTRIM(s.nombre)) = LOWER(BTRIM(v.nombre))
+          );
+          INSERT INTO movimientos_puntos (paciente_id, tipo, puntos, descripcion)
+          SELECT p.id, 'bienvenida', 10, 'Bono de bienvenida a Racha de Salud OdontoFlow'
+          FROM pacientes p
+          WHERE NOT EXISTS (SELECT 1 FROM movimientos_puntos m WHERE m.paciente_id = p.id);
+          UPDATE pacientes SET puntos_salud = GREATEST(COALESCE(puntos_salud, 0), 10) WHERE puntos_salud IS NULL OR puntos_salud < 10;
+          DO $$
+          DECLARE
+            v_doris_id INTEGER;
+            v_mateo_id INTEGER;
+          BEGIN
+            SELECT id INTO v_doris_id FROM pacientes WHERE dni = '73575054';
+            IF v_doris_id IS NOT NULL THEN
+              IF (SELECT COALESCE(puntos_salud, 0) FROM pacientes WHERE id = v_doris_id) = 10 THEN
+                INSERT INTO movimientos_puntos (paciente_id, tipo, puntos, descripcion)
+                VALUES
+                  (v_doris_id, 'prevencion', 100, 'Profilaxis preventiva histórica'),
+                  (v_doris_id, 'prevencion', 100, 'Control semestral previo (hace 6 meses)'),
+                  (v_doris_id, 'puntualidad', 50, 'Bono de puntualidad semestral (+1 racha)');
+                UPDATE pacientes
+                SET puntos_salud = 260,
+                    racha_semestral = GREATEST(COALESCE(racha_semestral, 0), 1),
+                    ultima_limpieza_fecha = COALESCE(ultima_limpieza_fecha, (CURRENT_DATE - INTERVAL '185 days')::DATE)
+                WHERE id = v_doris_id;
+              END IF;
+            END IF;
+            SELECT id INTO v_mateo_id FROM pacientes WHERE dni = '72485190';
+            IF v_mateo_id IS NOT NULL THEN
+              IF (SELECT COALESCE(puntos_salud, 0) FROM pacientes WHERE id = v_mateo_id) = 10 THEN
+                INSERT INTO movimientos_puntos (paciente_id, tipo, puntos, descripcion)
+                VALUES (v_mateo_id, 'prevencion', 100, 'Profilaxis y Limpieza Ultrasónica');
+                UPDATE pacientes
+                SET puntos_salud = 110,
+                    ultima_limpieza_fecha = COALESCE(ultima_limpieza_fecha, CURRENT_DATE)
+                WHERE id = v_mateo_id;
+              END IF;
+            END IF;
+          END $$;
         `);
         this.usePostgres = true;
         return { mode: 'postgresql' };
@@ -424,7 +583,7 @@ class ClinicRepository {
     if (fs.existsSync(DATA_FILE)) {
       const raw = fs.readFileSync(DATA_FILE, 'utf8');
       this.localState = JSON.parse(raw) as LocalDatabaseState;
-      this.migrateLocalAuth();
+      this.migrateLocalAuthAndServices();
     } else {
       this.localState = buildInitialSeed();
       this.saveLocal();
@@ -432,9 +591,30 @@ class ClinicRepository {
     return this.localState;
   }
 
-  private migrateLocalAuth(): void {
+  private migrateLocalAuthAndServices(): void {
     if (!this.localState) return;
     let changed = false;
+    if (!Array.isArray(this.localState.movimientos_puntos)) {
+      this.localState.movimientos_puntos = [];
+      changed = true;
+    }
+    if (!Array.isArray(this.localState.canjes_premios)) {
+      this.localState.canjes_premios = [];
+      changed = true;
+    }
+
+    for (const srv of CATALOGO_SERVICIOS_BASE) {
+      if (
+        !this.localState.servicios.some(
+          (existing) => existing.nombre.trim().toLowerCase() === srv.nombre.trim().toLowerCase()
+        )
+      ) {
+        const nextId = this.localState.servicios.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+        this.localState.servicios.push({ id: nextId, ...srv, activo: true });
+        changed = true;
+      }
+    }
+
     for (const u of this.localState.usuarios) {
       const rolNorm = normalizarRolUsuario(u.rol);
       if (u.rol !== rolNorm) {
@@ -453,7 +633,28 @@ class ClinicRepository {
         changed = true;
       }
     }
+
     for (const p of this.localState.pacientes) {
+      if (p.puntos_salud === undefined || p.puntos_salud === null) {
+        p.puntos_salud = 10;
+        p.racha_semestral = p.racha_semestral ?? 0;
+        p.ultima_limpieza_fecha = p.ultima_limpieza_fecha ?? null;
+        changed = true;
+      }
+      if (!this.localState.movimientos_puntos.some((m) => m.paciente_id === p.id)) {
+        const nextMovId =
+          this.localState.movimientos_puntos.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+        this.localState.movimientos_puntos.push({
+          id: nextMovId,
+          paciente_id: p.id,
+          pago_id: null,
+          tipo: 'bienvenida',
+          puntos: 10,
+          descripcion: 'Bono de bienvenida a Racha de Salud OdontoFlow',
+          creado_en: p.creado_en || new Date().toISOString(),
+        });
+        changed = true;
+      }
       if (!this.localState.usuarios.some((u) => u.dni === p.dni)) {
         const nextId = this.localState.usuarios.reduce((m, u) => Math.max(m, u.id), 0) + 1;
         this.localState.usuarios.push({
@@ -470,6 +671,70 @@ class ClinicRepository {
         changed = true;
       }
     }
+
+    // Backfill consistente para cuentas demo si provienen de versión anterior sin puntos
+    const doris = this.localState.pacientes.find((p) => p.dni === '73575054');
+    if (doris && (doris.puntos_salud ?? 10) === 10) {
+      const dorisMovs = this.localState.movimientos_puntos.filter((m) => m.paciente_id === doris.id);
+      if (dorisMovs.length <= 1) {
+        const hace185Dias = getDaysAgoIso(185);
+        let nextMovId = this.localState.movimientos_puntos.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+        this.localState.movimientos_puntos.push(
+          {
+            id: nextMovId++,
+            paciente_id: doris.id,
+            pago_id: null,
+            tipo: 'prevencion',
+            puntos: 100,
+            descripcion: 'Profilaxis preventiva inicial',
+            creado_en: `${hace185Dias}T09:30:00Z`,
+          },
+          {
+            id: nextMovId++,
+            paciente_id: doris.id,
+            pago_id: null,
+            tipo: 'prevencion',
+            puntos: 100,
+            descripcion: 'Limpieza ultrasónica de control semestral',
+            creado_en: `${hace185Dias}T10:00:00Z`,
+          },
+          {
+            id: nextMovId,
+            paciente_id: doris.id,
+            pago_id: null,
+            tipo: 'puntualidad',
+            puntos: 50,
+            descripcion: 'Bono de puntualidad semestral (+1 racha)',
+            creado_en: `${hace185Dias}T10:00:00Z`,
+          }
+        );
+        doris.puntos_salud = 260;
+        doris.racha_semestral = 1;
+        doris.ultima_limpieza_fecha = hace185Dias;
+        changed = true;
+      }
+    }
+
+    const mateo = this.localState.pacientes.find((p) => p.dni === '72485190');
+    if (mateo && (mateo.puntos_salud ?? 10) === 10) {
+      const mateoMovs = this.localState.movimientos_puntos.filter((m) => m.paciente_id === mateo.id);
+      if (mateoMovs.length <= 1) {
+        const nextMovId = this.localState.movimientos_puntos.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+        this.localState.movimientos_puntos.push({
+          id: nextMovId,
+          paciente_id: mateo.id,
+          pago_id: 1,
+          tipo: 'prevencion',
+          puntos: 100,
+          descripcion: 'Profilaxis y Limpieza Ultrasónica (B001-00001)',
+          creado_en: new Date().toISOString(),
+        });
+        mateo.puntos_salud = 110;
+        mateo.ultima_limpieza_fecha = getTodayIso();
+        changed = true;
+      }
+    }
+
     if (changed) this.saveLocal();
   }
 
@@ -567,17 +832,26 @@ class ClinicRepository {
           [cleanDni, nombreCompleto, cleanCorreo, cleanTel, input.password_hash]
         );
 
-        const pacExist = await client.query('SELECT id FROM pacientes WHERE dni = $1', [cleanDni]);
+        const pacExist = await client.query<{ id: number }>('SELECT id FROM pacientes WHERE dni = $1', [cleanDni]);
+        let pacienteId: number;
         if (pacExist.rows.length > 0) {
+          pacienteId = pacExist.rows[0].id;
           await client.query(
-            'UPDATE pacientes SET nombres = $1, telefono = $2, correo = $3 WHERE dni = $4',
-            [nombreCompleto, cleanTel, cleanCorreo, cleanDni]
+            'UPDATE pacientes SET nombres = $1, telefono = $2, correo = $3 WHERE id = $4',
+            [nombreCompleto, cleanTel, cleanCorreo, pacienteId]
           );
         } else {
-          await client.query(
-            `INSERT INTO pacientes (dni, nombres, telefono, correo, alergias)
-             VALUES ($1, $2, $3, $4, 'Ninguna reportada')`,
+          const pacIns = await client.query<{ id: number }>(
+            `INSERT INTO pacientes (dni, nombres, telefono, correo, alergias, puntos_salud, racha_semestral)
+             VALUES ($1, $2, $3, $4, 'Ninguna reportada', 10, 0)
+             RETURNING id`,
             [cleanDni, nombreCompleto, cleanTel, cleanCorreo]
+          );
+          pacienteId = pacIns.rows[0].id;
+          await client.query(
+            `INSERT INTO movimientos_puntos (paciente_id, tipo, puntos, descripcion)
+             VALUES ($1, 'bienvenida', 10, 'Bono de bienvenida al crear cuenta (+10 pts)')`,
+            [pacienteId]
           );
         }
 
@@ -637,6 +911,19 @@ class ClinicRepository {
         correo: cleanCorreo,
         fecha_nacimiento: '',
         alergias: 'Ninguna reportada',
+        puntos_salud: 10,
+        racha_semestral: 0,
+        ultima_limpieza_fecha: null,
+        creado_en: new Date().toISOString(),
+      });
+      const nextMovId = state.movimientos_puntos.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+      state.movimientos_puntos.push({
+        id: nextMovId,
+        paciente_id: nextPacId,
+        pago_id: null,
+        tipo: 'bienvenida',
+        puntos: 10,
+        descripcion: 'Bono de bienvenida al crear cuenta (+10 pts)',
         creado_en: new Date().toISOString(),
       });
     }
@@ -670,6 +957,7 @@ class ClinicRepository {
           servicio_nombre: srv?.nombre || 'Servicio dental',
           servicio_precio: srv?.precio_pen ?? 0,
           servicio_duracion: srv?.duracion_min ?? 30,
+          servicio_categoria: srv?.categoria || 'General',
         };
       })
       .sort((a, b) => `${b.fecha} ${b.hora}`.localeCompare(`${a.fecha} ${a.hora}`));
@@ -700,14 +988,23 @@ class ClinicRepository {
   async getPacientes(search?: string): Promise<Paciente[]> {
     const q = (search || '').trim().toLowerCase();
     if (this.usePostgres && this.pool) {
+      const baseQuery = `
+        SELECT id, dni, nombres, telefono, correo,
+               TO_CHAR(fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
+               alergias,
+               COALESCE(puntos_salud, 10) AS puntos_salud,
+               COALESCE(racha_semestral, 0) AS racha_semestral,
+               TO_CHAR(ultima_limpieza_fecha, 'YYYY-MM-DD') AS ultima_limpieza_fecha,
+               creado_en
+        FROM pacientes`;
       if (q) {
         const res = await this.pool.query<Paciente>(
-          'SELECT * FROM pacientes WHERE LOWER(nombres) LIKE $1 OR dni LIKE $1 ORDER BY id DESC',
+          `${baseQuery} WHERE LOWER(nombres) LIKE $1 OR dni LIKE $1 ORDER BY id DESC`,
           [`%${q}%`]
         );
         return res.rows;
       }
-      const res = await this.pool.query<Paciente>('SELECT * FROM pacientes ORDER BY id DESC');
+      const res = await this.pool.query<Paciente>(`${baseQuery} ORDER BY id DESC`);
       return res.rows;
     }
     const state = this.loadLocal();
@@ -720,11 +1017,192 @@ class ClinicRepository {
 
   async getPacienteByDni(dni: string): Promise<Paciente | null> {
     if (this.usePostgres && this.pool) {
-      const res = await this.pool.query<Paciente>('SELECT * FROM pacientes WHERE dni = $1', [dni.trim()]);
+      const res = await this.pool.query<Paciente>(
+        `SELECT id, dni, nombres, telefono, correo,
+                TO_CHAR(fecha_nacimiento, 'YYYY-MM-DD') AS fecha_nacimiento,
+                alergias,
+                COALESCE(puntos_salud, 10) AS puntos_salud,
+                COALESCE(racha_semestral, 0) AS racha_semestral,
+                TO_CHAR(ultima_limpieza_fecha, 'YYYY-MM-DD') AS ultima_limpieza_fecha,
+                creado_en
+         FROM pacientes WHERE dni = $1`,
+        [dni.trim()]
+      );
       return res.rows[0] || null;
     }
     const state = this.loadLocal();
     return state.pacientes.find((p) => p.dni === dni.trim()) || null;
+  }
+
+  async getGamificacionPaciente(pacienteId: number): Promise<GamificacionPaciente> {
+    const hoyIso = getTodayIso();
+    if (this.usePostgres && this.pool) {
+      const pacRes = await this.pool.query<{
+        puntos_salud: number;
+        racha_semestral: number;
+        ultima_limpieza_fecha: string | null;
+      }>(
+        `SELECT COALESCE(puntos_salud, 10) AS puntos_salud,
+                COALESCE(racha_semestral, 0) AS racha_semestral,
+                TO_CHAR(ultima_limpieza_fecha, 'YYYY-MM-DD') AS ultima_limpieza_fecha
+         FROM pacientes WHERE id = $1`,
+        [pacienteId]
+      );
+      const pac = pacRes.rows[0] || {
+        puntos_salud: 10,
+        racha_semestral: 0,
+        ultima_limpieza_fecha: null,
+      };
+      const [movRes, canjeRes] = await Promise.all([
+        this.pool.query<MovimientoPuntos>(
+          `SELECT id, paciente_id, pago_id, tipo, puntos, descripcion,
+                  TO_CHAR(creado_en, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS creado_en
+           FROM movimientos_puntos
+           WHERE paciente_id = $1
+           ORDER BY id DESC
+           LIMIT 20`,
+          [pacienteId]
+        ),
+        this.pool.query<CanjePremio>(
+          `SELECT id, paciente_id, codigo_cupon, premio_id, premio_nombre, puntos_costo, estado,
+                  TO_CHAR(creado_en, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS creado_en
+           FROM canjes_premios
+           WHERE paciente_id = $1
+           ORDER BY id DESC`,
+          [pacienteId]
+        ),
+      ]);
+
+      const proxima = calcularProximaLimpieza(pac.ultima_limpieza_fecha, hoyIso);
+      return {
+        puntos_salud: Number(pac.puntos_salud || 0),
+        racha_semestral: Number(pac.racha_semestral || 0),
+        ultima_limpieza_fecha: pac.ultima_limpieza_fecha,
+        nivel: calcularNivelSalud(pac.puntos_salud),
+        proxima_limpieza_fecha: proxima.proximaFecha,
+        dias_para_proxima_limpieza: proxima.diasRestantes,
+        en_ventana_racha: proxima.enVentanaRacha,
+        movimientos: movRes.rows,
+        canjes: canjeRes.rows,
+      };
+    }
+
+    const state = this.loadLocal();
+    const pac = state.pacientes.find((p) => p.id === pacienteId);
+    const puntos = Number(pac?.puntos_salud ?? 10);
+    const racha = Number(pac?.racha_semestral ?? 0);
+    const ultimaLimpieza = pac?.ultima_limpieza_fecha || null;
+    const proxima = calcularProximaLimpieza(ultimaLimpieza, hoyIso);
+
+    return {
+      puntos_salud: puntos,
+      racha_semestral: racha,
+      ultima_limpieza_fecha: ultimaLimpieza,
+      nivel: calcularNivelSalud(puntos),
+      proxima_limpieza_fecha: proxima.proximaFecha,
+      dias_para_proxima_limpieza: proxima.diasRestantes,
+      en_ventana_racha: proxima.enVentanaRacha,
+      movimientos: state.movimientos_puntos
+        .filter((m) => m.paciente_id === pacienteId)
+        .sort((a, b) => b.id - a.id)
+        .slice(0, 20),
+      canjes: state.canjes_premios
+        .filter((c) => c.paciente_id === pacienteId)
+        .sort((a, b) => b.id - a.id),
+    };
+  }
+
+  async canjearPremioPaciente(pacienteId: number, premioId: string): Promise<CanjePremio> {
+    const premio = PREMIOS_CATALOGO.find((p) => p.id === premioId);
+    if (!premio) {
+      throw new Error('El premio seleccionado no existe en el catálogo.');
+    }
+
+    if (this.usePostgres && this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const pacRes = await client.query<{ puntos_salud: number }>(
+          'SELECT COALESCE(puntos_salud, 0) AS puntos_salud FROM pacientes WHERE id = $1 FOR UPDATE',
+          [pacienteId]
+        );
+        if (pacRes.rows.length === 0) {
+          throw new Error('Paciente no encontrado.');
+        }
+        const saldoActual = Number(pacRes.rows[0].puntos_salud || 0);
+        if (saldoActual < premio.costo_puntos) {
+          throw new Error(
+            `Puntos insuficientes. Tienes ${saldoActual} pts y este premio requiere ${premio.costo_puntos} pts.`
+          );
+        }
+
+        const countRes = await client.query<{ total: string }>('SELECT COUNT(*) AS total FROM canjes_premios');
+        const codigoCupon = generarCodigoCupon(Number(countRes.rows[0].total) + 1);
+
+        await client.query(
+          'UPDATE pacientes SET puntos_salud = puntos_salud - $1 WHERE id = $2',
+          [premio.costo_puntos, pacienteId]
+        );
+        await client.query(
+          `INSERT INTO movimientos_puntos (paciente_id, tipo, puntos, descripcion)
+           VALUES ($1, 'canje', $2, $3)`,
+          [pacienteId, -premio.costo_puntos, `Canje de premio: ${premio.nombre} (${codigoCupon})`]
+        );
+        const canjeRes = await client.query<CanjePremio>(
+          `INSERT INTO canjes_premios (paciente_id, codigo_cupon, premio_id, premio_nombre, puntos_costo, estado)
+           VALUES ($1, $2, $3, $4, $5, 'Activo')
+           RETURNING id, paciente_id, codigo_cupon, premio_id, premio_nombre, puntos_costo, estado,
+                     TO_CHAR(creado_en, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS creado_en`,
+          [pacienteId, codigoCupon, premio.id, premio.nombre, premio.costo_puntos]
+        );
+
+        await client.query('COMMIT');
+        return canjeRes.rows[0];
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+
+    const state = this.loadLocal();
+    const pac = state.pacientes.find((p) => p.id === pacienteId);
+    if (!pac) throw new Error('Paciente no encontrado.');
+    const saldoActual = Number(pac.puntos_salud ?? 0);
+    if (saldoActual < premio.costo_puntos) {
+      throw new Error(
+        `Puntos insuficientes. Tienes ${saldoActual} pts y este premio requiere ${premio.costo_puntos} pts.`
+      );
+    }
+
+    pac.puntos_salud = saldoActual - premio.costo_puntos;
+    const nextCanjeId = state.canjes_premios.reduce((m, c) => Math.max(m, c.id), 0) + 1;
+    const codigoCupon = generarCodigoCupon(nextCanjeId);
+    const canje: CanjePremio = {
+      id: nextCanjeId,
+      paciente_id: pacienteId,
+      codigo_cupon: codigoCupon,
+      premio_id: premio.id,
+      premio_nombre: premio.nombre,
+      puntos_costo: premio.costo_puntos,
+      estado: 'Activo',
+      creado_en: new Date().toISOString(),
+    };
+    state.canjes_premios.push(canje);
+
+    const nextMovId = state.movimientos_puntos.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    state.movimientos_puntos.push({
+      id: nextMovId,
+      paciente_id: pacienteId,
+      pago_id: null,
+      tipo: 'canje',
+      puntos: -premio.costo_puntos,
+      descripcion: `Canje de premio: ${premio.nombre} (${codigoCupon})`,
+      creado_en: new Date().toISOString(),
+    });
+    this.saveLocal();
+    return canje;
   }
 
   async getHistorialServiciosByPaciente(pacienteId: number): Promise<ServicioHistorialItem[]> {
@@ -843,8 +1321,8 @@ class ClinicRepository {
         return res.rows[0];
       }
       const res = await this.pool.query<Paciente>(
-        `INSERT INTO pacientes (dni, nombres, telefono, correo, fecha_nacimiento, alergias)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        `INSERT INTO pacientes (dni, nombres, telefono, correo, fecha_nacimiento, alergias, puntos_salud, racha_semestral)
+         VALUES ($1, $2, $3, $4, $5, $6, 10, 0) RETURNING *`,
         [
           input.dni.trim(),
           input.nombres.trim(),
@@ -853,6 +1331,11 @@ class ClinicRepository {
           input.fecha_nacimiento || null,
           input.alergias?.trim() || 'Ninguna reportada',
         ]
+      );
+      await this.pool.query(
+        `INSERT INTO movimientos_puntos (paciente_id, tipo, puntos, descripcion)
+         VALUES ($1, 'bienvenida', 10, 'Bono de bienvenida a Racha de Salud OdontoFlow')`,
+        [res.rows[0].id]
       );
       return res.rows[0];
     }
@@ -876,9 +1359,22 @@ class ClinicRepository {
       correo: input.correo?.trim() || '',
       fecha_nacimiento: input.fecha_nacimiento || '',
       alergias: input.alergias?.trim() || 'Ninguna reportada',
+      puntos_salud: 10,
+      racha_semestral: 0,
+      ultima_limpieza_fecha: null,
       creado_en: new Date().toISOString(),
     };
     state.pacientes.push(created);
+    const nextMovId = state.movimientos_puntos.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    state.movimientos_puntos.push({
+      id: nextMovId,
+      paciente_id: nextId,
+      pago_id: null,
+      tipo: 'bienvenida',
+      puntos: 10,
+      descripcion: 'Bono de bienvenida a Racha de Salud OdontoFlow',
+      creado_en: new Date().toISOString(),
+    });
     this.saveLocal();
     return created;
   }
@@ -891,7 +1387,8 @@ class ClinicRepository {
                c.hora, c.estado, c.hora_llegada, c.motivo, c.recordatorio_enviado, c.creado_en,
                p.nombres AS paciente_nombre, p.dni AS paciente_dni, p.telefono AS paciente_telefono,
                p.correo AS paciente_correo, p.alergias AS paciente_alergias, u.nombre AS odontologo_nombre,
-               s.nombre AS servicio_nombre, s.precio_pen::float8 AS servicio_precio, s.duracion_min AS servicio_duracion
+               s.nombre AS servicio_nombre, s.categoria AS servicio_categoria,
+               s.precio_pen::float8 AS servicio_precio, s.duracion_min AS servicio_duracion
         FROM citas c
         JOIN pacientes p ON p.id = c.paciente_id
         JOIN usuarios u ON u.id = c.odontologo_id
@@ -1169,19 +1666,27 @@ class ClinicRepository {
   async getPagos(): Promise<Pago[]> {
     if (this.usePostgres && this.pool) {
       const res = await this.pool.query<Pago>(
-        `SELECT pg.*, p.nombres AS paciente_nombre, p.dni AS paciente_dni,
+        `SELECT pg.*,
+                p.nombres AS paciente_nombre,
+                p.dni AS paciente_dni,
+                p.telefono AS paciente_telefono,
+                COALESCE(p.puntos_salud, 10) AS paciente_puntos_actuales,
                 u.nombre AS odontologo_nombre,
                 pg.monto_base_pen::float8 AS monto_base_pen,
                 pg.monto_adicional_pen::float8 AS monto_adicional_pen,
                 pg.monto_pen::float8 AS monto_pen,
                 pg.monto_usd::float8 AS monto_usd,
-                pg.tipo_cambio_usado::float8 AS tipo_cambio_usado
+                pg.tipo_cambio_usado::float8 AS tipo_cambio_usado,
+                COALESCE((SELECT SUM(mp.puntos) FROM movimientos_puntos mp WHERE mp.pago_id = pg.id AND mp.puntos > 0), 0)::int AS puntos_ganados_visita
          FROM pagos pg
          JOIN pacientes p ON p.id = pg.paciente_id
          LEFT JOIN usuarios u ON u.id = pg.odontologo_id
          ORDER BY pg.estado ASC, pg.id DESC`
       );
-      return res.rows;
+      return res.rows.map((row) => ({
+        ...row,
+        paciente_nivel: calcularNivelSalud(row.paciente_puntos_actuales ?? 10).nivel,
+      }));
     }
 
     const state = this.loadLocal();
@@ -1189,12 +1694,20 @@ class ClinicRepository {
       .map((pg) => {
         const pac = state.pacientes.find((p) => p.id === pg.paciente_id);
         const odo = state.usuarios.find((u) => u.id === pg.odontologo_id);
+        const puntosVisita = state.movimientos_puntos
+          .filter((m) => m.pago_id === pg.id && m.puntos > 0)
+          .reduce((sum, m) => sum + m.puntos, 0);
+        const puntosActuales = Number(pac?.puntos_salud ?? 10);
         return {
           ...pg,
           monto_base_pen: pg.monto_base_pen ?? pg.monto_pen,
           monto_adicional_pen: pg.monto_adicional_pen ?? 0,
           paciente_nombre: pac?.nombres || 'Paciente',
           paciente_dni: pac?.dni || '',
+          paciente_telefono: pac?.telefono || '',
+          paciente_puntos_actuales: puntosActuales,
+          paciente_nivel: calcularNivelSalud(puntosActuales).nivel,
+          puntos_ganados_visita: puntosVisita,
           odontologo_nombre: odo?.nombre || 'Odontólogo',
         };
       })
@@ -1210,31 +1723,170 @@ class ClinicRepository {
     tipo_cambio_usado: number;
     monto_usd: number;
   }): Promise<Pago> {
+    const hoyIso = getTodayIso();
+
     if (this.usePostgres && this.pool) {
-      const countRes = await this.pool.query<{ total: string }>(
-        "SELECT COUNT(*) AS total FROM pagos WHERE estado = 'Pagado'"
-      );
-      const numeroComprobante = generarNumeroComprobante(Number(countRes.rows[0].total) + 1);
-      await this.pool.query(
-        `UPDATE pagos SET estado = 'Pagado', metodo_pago = $1, tipo_cambio_usado = $2,
-         monto_usd = $3, numero_comprobante = $4, fecha_pago = CURRENT_TIMESTAMP
-         WHERE id = $5`,
-        [input.metodo_pago, input.tipo_cambio_usado, input.monto_usd, numeroComprobante, input.pago_id]
-      );
-      const list = await this.getPagos();
-      return list.find((p) => p.id === input.pago_id)!;
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const pagoRes = await client.query<{
+          id: number;
+          cita_id: number;
+          paciente_id: number;
+          estado: string;
+        }>('SELECT id, cita_id, paciente_id, estado FROM pagos WHERE id = $1 FOR UPDATE', [input.pago_id]);
+        const pagoRow = pagoRes.rows[0];
+        if (!pagoRow) throw new Error('Registro de cobro no encontrado.');
+        if (pagoRow.estado === 'Pagado') {
+          throw new Error('Esta orden ya fue cobrada anteriormente.');
+        }
+
+        const countRes = await client.query<{ total: string }>(
+          "SELECT COUNT(*) AS total FROM pagos WHERE estado = 'Pagado'"
+        );
+        const numeroComprobante = generarNumeroComprobante(Number(countRes.rows[0].total) + 1);
+
+        await client.query(
+          `UPDATE pagos SET estado = 'Pagado', metodo_pago = $1, tipo_cambio_usado = $2,
+           monto_usd = $3, numero_comprobante = $4, fecha_pago = CURRENT_TIMESTAMP
+           WHERE id = $5`,
+          [input.metodo_pago, input.tipo_cambio_usado, input.monto_usd, numeroComprobante, input.pago_id]
+        );
+
+        const srvRes = await client.query<{ nombre: string; categoria: string }>(
+          `SELECT s.nombre, s.categoria
+           FROM citas c
+           JOIN servicios s ON s.id = c.servicio_id
+           WHERE c.id = $1`,
+          [pagoRow.cita_id]
+        );
+        const pacRes = await client.query<{
+          ultima_limpieza_fecha: string | null;
+        }>(
+          `SELECT TO_CHAR(ultima_limpieza_fecha, 'YYYY-MM-DD') AS ultima_limpieza_fecha
+           FROM pacientes WHERE id = $1 FOR UPDATE`,
+          [pagoRow.paciente_id]
+        );
+
+        const srv = srvRes.rows[0] || { nombre: 'Atención dental', categoria: 'General' };
+        const ultimaLimpieza = pacRes.rows[0]?.ultima_limpieza_fecha || null;
+        const puntosCalc = calcularPuntosVisita({
+          categoria: srv.categoria,
+          servicioNombre: srv.nombre,
+          ultimaLimpiezaFecha: ultimaLimpieza,
+          fechaPagoIso: hoyIso,
+        });
+
+        await client.query(
+          `INSERT INTO movimientos_puntos (paciente_id, pago_id, tipo, puntos, descripcion)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [
+            pagoRow.paciente_id,
+            pagoRow.id,
+            puntosCalc.esPrevencion ? 'prevencion' : 'tratamiento',
+            puntosCalc.puntosBase,
+            `${srv.nombre} (${numeroComprobante})`,
+          ]
+        );
+
+        if (puntosCalc.puntosBonoPuntualidad > 0) {
+          await client.query(
+            `INSERT INTO movimientos_puntos (paciente_id, pago_id, tipo, puntos, descripcion)
+             VALUES ($1, $2, 'puntualidad', $3, $4)`,
+            [
+              pagoRow.paciente_id,
+              pagoRow.id,
+              puntosCalc.puntosBonoPuntualidad,
+              `Bono puntualidad semestral (+1 racha · ${numeroComprobante})`,
+            ]
+          );
+        }
+
+        await client.query(
+          `UPDATE pacientes
+           SET puntos_salud = COALESCE(puntos_salud, 10) + $1,
+               racha_semestral = COALESCE(racha_semestral, 0) + $2,
+               ultima_limpieza_fecha = CASE WHEN $3 THEN CURRENT_DATE ELSE ultima_limpieza_fecha END
+           WHERE id = $4`,
+          [
+            puntosCalc.totalPuntos,
+            puntosCalc.incrementaRacha ? 1 : 0,
+            puntosCalc.actualizaUltimaLimpieza,
+            pagoRow.paciente_id,
+          ]
+        );
+
+        await client.query('COMMIT');
+        const list = await this.getPagos();
+        return list.find((p) => p.id === input.pago_id)!;
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
     }
 
     const state = this.loadLocal();
     const pago = state.pagos.find((p) => p.id === input.pago_id);
     if (!pago) throw new Error('Registro de cobro no encontrado.');
+    if (pago.estado === 'Pagado') {
+      throw new Error('Esta orden ya fue cobrada anteriormente.');
+    }
+
     const pagadosCount = state.pagos.filter((p) => p.estado === 'Pagado').length;
+    const numeroComprobante = generarNumeroComprobante(pagadosCount + 1);
     pago.estado = 'Pagado';
     pago.metodo_pago = input.metodo_pago;
     pago.tipo_cambio_usado = input.tipo_cambio_usado;
     pago.monto_usd = input.monto_usd;
-    pago.numero_comprobante = generarNumeroComprobante(pagadosCount + 1);
+    pago.numero_comprobante = numeroComprobante;
     pago.fecha_pago = new Date().toISOString();
+
+    const cita = state.citas.find((c) => c.id === pago.cita_id);
+    const srv = state.servicios.find((s) => s.id === cita?.servicio_id);
+    const pac = state.pacientes.find((p) => p.id === pago.paciente_id);
+
+    if (pac) {
+      const puntosCalc = calcularPuntosVisita({
+        categoria: srv?.categoria || 'General',
+        servicioNombre: srv?.nombre || pago.concepto,
+        ultimaLimpiezaFecha: pac.ultima_limpieza_fecha || null,
+        fechaPagoIso: hoyIso,
+      });
+
+      pac.puntos_salud = Number(pac.puntos_salud ?? 10) + puntosCalc.totalPuntos;
+      if (puntosCalc.incrementaRacha) {
+        pac.racha_semestral = Number(pac.racha_semestral ?? 0) + 1;
+      }
+      if (puntosCalc.actualizaUltimaLimpieza) {
+        pac.ultima_limpieza_fecha = hoyIso;
+      }
+
+      const nextMovId = state.movimientos_puntos.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+      state.movimientos_puntos.push({
+        id: nextMovId,
+        paciente_id: pac.id,
+        pago_id: pago.id,
+        tipo: puntosCalc.esPrevencion ? 'prevencion' : 'tratamiento',
+        puntos: puntosCalc.puntosBase,
+        descripcion: `${srv?.nombre || pago.concepto} (${numeroComprobante})`,
+        creado_en: pago.fecha_pago,
+      });
+
+      if (puntosCalc.puntosBonoPuntualidad > 0) {
+        state.movimientos_puntos.push({
+          id: nextMovId + 1,
+          paciente_id: pac.id,
+          pago_id: pago.id,
+          tipo: 'puntualidad',
+          puntos: puntosCalc.puntosBonoPuntualidad,
+          descripcion: `Bono puntualidad semestral (+1 racha · ${numeroComprobante})`,
+          creado_en: pago.fecha_pago,
+        });
+      }
+    }
+
     this.saveLocal();
     const list = await this.getPagos();
     return list.find((p) => p.id === input.pago_id)!;
